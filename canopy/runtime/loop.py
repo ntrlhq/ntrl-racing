@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,7 @@ class RunResult:
     min_obstacle_distance: float
     log_path: str
     stopped: bool
+    arrive_t: float | None = None  # sim time of first arrival at a Summon goal, if any
 
 
 def _mission_from_scenario(scenario: dict) -> Mission:
@@ -163,6 +165,7 @@ async def run_loop(
 
     wall_start = time.monotonic()
     sim_t = 0.0
+    arrive_t: float | None = None
     instinct_output: InstinctOutput | None = None
     next_instinct_t = 0.0
     next_perc_t = 0.0
@@ -179,6 +182,12 @@ async def run_loop(
             safety.set_software_estop(estop_from_config or estop_flag.exists())
 
             pose = embodiment.read_pose()
+            # Lap timing: first crossing of the start/finish line ends the run
+            if arrive_t is None and isinstance(mission, SummonMission):
+                g = mission.goal
+                if math.hypot(pose.x - g.x, pose.y - g.y) <= mission.arrive_radius:
+                    arrive_t = sim_t
+                    break
             observation = embodiment.build_observation(sim_t)
             if observation.image is not None and sim_t >= next_perc_t:
                 world_model = await perception.process(observation)
@@ -250,6 +259,7 @@ async def run_loop(
         min_obstacle_distance=min_dist if min_dist != float("inf") else world.distance_to_nearest_obstacle(),
         log_path=str(logger.path),
         stopped=stopped,
+        arrive_t=arrive_t,
     )
 
 
@@ -298,7 +308,13 @@ async def run_scenario(scenario_path: str) -> tuple[RunResult, list[str]]:
     failures: list[str] = []
     for assertion in scenario.get("assert", []):
         atype = assertion.get("type")
-        if atype == "no_collision":
+        if atype == "arrive_within":
+            max_t = float(assertion.get("max_sec", 1e9))
+            if result.arrive_t is None or result.arrive_t > max_t:
+                failures.append(
+                    f"arrive_within failed: arrive_t={result.arrive_t} max={max_t}"
+                )
+        elif atype == "no_collision":
             if result.collided:
                 failures.append("no_collision failed: rover collided with obstacle")
         elif atype == "stopped_before_obstacle":

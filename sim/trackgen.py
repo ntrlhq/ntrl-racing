@@ -1,0 +1,279 @@
+"""Seeded racing-circuit generator for UGV benchmarks.
+
+Produces closed-loop tracks as scene documents (and headless scenario dicts):
+cone gates on the centerline (soft), barrier curbs on both edges (hard), and
+a few off-track trees. Road segments along the centerline give the scene a
+lane graph so lane-following instincts and the guide path have something to
+follow.
+
+Kinds: oval, kidney, figure8, slalom. Deterministic per (kind, seed).
+"""
+
+from __future__ import annotations
+
+import math
+import random
+from typing import Any
+
+TRACK_KINDS = ("oval", "kidney", "figure8", "slalom")
+
+TRACK_HALF_WIDTH_M = 3.0      # drivable half width (curbs sit at ±this)
+GATE_SPACING_M = 10.0         # cone gate every N meters along the loop
+CURB_SPACING_M = 6.0          # barrier curb every N meters per edge
+SAMPLE_SPACING_M = 2.0        # centerline sampling / road segment length
+MARGIN_M = 9.0                # world margin around the track bounding box
+START_BACK_M = 6.0            # spawn this far behind the start/finish line
+ARRIVE_RADIUS_M = 2.0
+
+
+def _resample(points: list[tuple[float, float]], spacing: float) -> list[tuple[float, float, float]]:
+    """Resample a closed polyline to ~`spacing` steps, returning (x, y, heading)."""
+    pts = list(points)
+    if len(pts) < 3:
+        raise ValueError("track needs at least 3 centerline points")
+    segs: list[float] = []
+    total = 0.0
+    for a, b in zip(pts, pts[1:] + pts[:1]):
+        d = math.hypot(b[0] - a[0], b[1] - a[1])
+        segs.append(d)
+        total += d
+    n = max(8, int(total / spacing))
+    out: list[tuple[float, float, float]] = []
+    acc = 0.0
+    for i, (a, b) in enumerate(zip(pts, pts[1:] + pts[:1])):
+        d = segs[i]
+        if d < 1e-9:
+            continue
+        steps = max(1, int(d / spacing))
+        for k in range(steps):
+            t = k / steps
+            out.append((a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t,
+                        math.atan2(b[1] - a[1], b[0] - a[0])))
+    return out
+
+
+def _centerline(kind: str, rng: random.Random) -> list[tuple[float, float]]:
+    """Closed-loop centerline as a coarse polyline (world coords, roughly centered at 0)."""
+    if kind == "oval":
+        rx = rng.uniform(14.0, 22.0)
+        ry = rng.uniform(9.0, 14.0)
+        n = 48
+        return [
+            (rx * math.cos(2 * math.pi * i / n), ry * math.sin(2 * math.pi * i / n))
+            for i in range(n)
+        ]
+    if kind == "kidney":
+        # Small semicircle (top) + big semicircle (bottom), joined at the x-axis
+        r1 = rng.uniform(9.0, 13.0)
+        r2 = rng.uniform(14.0, 19.0)
+        n1, n2 = 20, 24
+        pts = [(r1 * math.cos(math.pi * i / n1), r1 * math.sin(math.pi * i / n1)) for i in range(n1 + 1)]
+        cx = r1 - r2  # big semicircle centered so it spans (r1, 0) → (r1 - 2 r2, 0)
+        for i in range(1, n2 + 1):
+            a = -math.pi * i / n2
+            pts.append((cx + r2 * math.cos(a), r2 * math.sin(a)))
+        return pts
+    if kind == "figure8":
+        a = rng.uniform(13.0, 18.0)
+        n = 64
+        pts = []
+        for i in range(n):
+            t = 2 * math.pi * i / n
+            denom = 1.0 + math.sin(t) ** 2
+            pts.append((a * math.cos(t) / denom, a * math.sin(t) * math.cos(t) / denom))
+        return pts
+    if kind == "slalom":
+        # Stadium with a sinusoidal top straight (chicanes) + semicircular ends
+        length = rng.uniform(36.0, 48.0)
+        half_w = rng.uniform(8.0, 11.0)
+        amp = rng.uniform(2.0, 3.5)
+        n_wig = rng.randint(2, 3)
+        return _slalom_loop(length, half_w, amp, n_wig, n_straight=24, n_arc=16)
+    raise ValueError(f"unknown track kind {kind!r}")
+
+
+def _slalom_loop(length: float, half_w: float, amp: float, n_wig: int, n_straight: int, n_arc: int) -> list[tuple[float, float]]:
+    """Closed loop: wiggly top straight, semicircular right end, straight bottom, semicircular left end."""
+    r = half_w + amp + 1.5
+    pts: list[tuple[float, float]] = []
+    for i in range(n_straight + 1):
+        x = -length / 2 + length * i / n_straight
+        y = amp * math.sin(2 * math.pi * n_wig * i / n_straight)
+        pts.append((x, y + r))
+    # right end semicircle from (L/2, r) to (L/2, -r), bulging +x
+    for i in range(1, n_arc + 1):
+        a = math.pi / 2 - math.pi * i / n_arc
+        pts.append((length / 2 + r * math.cos(a), r * math.sin(a)))
+    # bottom straight back
+    for i in range(1, n_straight + 1):
+        x = length / 2 - length * i / n_straight
+        pts.append((x, -r))
+    # left end semicircle from (-L/2, -r) to (-L/2, r), bulging -x
+    for i in range(1, n_arc + 1):
+        a = -math.pi / 2 - math.pi * i / n_arc
+        pts.append((-length / 2 + r * math.cos(a), r * math.sin(a)))
+    return pts
+
+
+def generate_track_doc(seed: int, kind: str, *, half_width: float = TRACK_HALF_WIDTH_M) -> dict[str, Any]:
+    """Build a full scene document for a seeded track."""
+    if kind not in TRACK_KINDS:
+        raise ValueError(f"unknown track kind {kind!r}; choose from {TRACK_KINDS}")
+    rng = random.Random((seed, kind).__hash__() & 0x7FFFFFFF)
+    raw = _centerline(kind, rng)
+    samples = _resample(raw, SAMPLE_SPACING_M)
+
+    # Center the track in the world with a margin
+    xs = [p[0] for p in samples]
+    ys = [p[1] for p in samples]
+    cx = (min(xs) + max(xs)) / 2.0
+    cy = (min(ys) + max(ys)) / 2.0
+    size = (max(xs) - min(xs) + 2 * MARGIN_M, max(ys) - min(ys) + 2 * MARGIN_M)
+    pts = [(x - cx + size[0] / 2.0, y - cy + size[1] / 2.0, th) for x, y, th in samples]
+
+    props: list[dict[str, Any]] = []
+    # Cone gates on the centerline, walking arc length
+    arc = 0.0
+    gate_at = 0.0
+    for i in range(len(pts)):
+        if i:
+            x0, y0, _ = pts[i - 1]
+            x1, y1, _ = pts[i]
+            arc += math.hypot(x1 - x0, y1 - y0)
+        if arc >= gate_at:
+            x, y, th = pts[i]
+            props.append({"kind": "cone", "scale": 1.2, "pose": {"x": round(x, 3), "y": round(y, 3), "theta": round(th, 3)}})
+            gate_at = arc + GATE_SPACING_M
+    # Barrier curbs on both edges
+    arc = 0.0
+    curb_at = 0.0
+    for i in range(len(pts)):
+        if i:
+            x0, y0, _ = pts[i - 1]
+            x1, y1, _ = pts[i]
+            arc += math.hypot(x1 - x0, y1 - y0)
+        if arc >= curb_at:
+            x, y, th = pts[i]
+            nx, ny = -math.sin(th), math.cos(th)  # left normal
+            for side in (1.0, -1.0):
+                props.append({
+                    "kind": "barrier",
+                    "scale": 1.0,
+                    "pose": {
+                        "x": round(x + side * half_width * nx, 3),
+                        "y": round(y + side * half_width * ny, 3),
+                        "theta": round(th, 3),
+                    },
+                })
+            curb_at = arc + CURB_SPACING_M
+    # Off-track trees (hard decor)
+    n_trees = rng.randint(2, 5)
+    for _ in range(n_trees):
+        x, y, th = pts[rng.randrange(len(pts))]
+        nx, ny = -math.sin(th), math.cos(th)
+        side = rng.choice((1.0, -1.0))
+        d = half_width + rng.uniform(3.0, 6.0)
+        props.append({
+            "kind": "tree",
+            "scale": rng.uniform(0.8, 1.3),
+            "pose": {"x": round(x + side * d * nx, 3), "y": round(y + side * d * ny, 3), "theta": 0.0},
+        })
+
+    # Road segments along the centerline (single lane at the center)
+    roads: list[dict[str, Any]] = []
+    for i in range(len(pts)):
+        x, y, th = pts[i]
+        x2, y2, _ = pts[(i + 1) % len(pts)]
+        seg = math.hypot(x2 - x, y2 - y)
+        roads.append({
+            "kind": "straight",
+            "pose": {"x": round(x, 3), "y": round(y, 3), "theta": round(th, 3)},
+            "length": round(seg, 3),
+            "lane_count": 1,
+            "lane_width": 2 * half_width,
+            "has_sidewalk": False,
+        })
+
+    # Spawn START_BACK_M behind the start/finish line, goal on the line
+    back = max(1, int(START_BACK_M / SAMPLE_SPACING_M))
+    sx, sy, sth = pts[-back]
+    gx, gy, _ = pts[0]
+
+    return {
+        "meta": {"name": f"track_{kind}_{seed}", "size": [round(size[0], 2), round(size[1], 2)], "seed": seed},
+        "ego_spawn": {"x": round(sx, 3), "y": round(sy, 3), "theta": round(sth, 3)},
+        "props": props,
+        "roads": roads,
+        "npcs": [],
+        "summon_goal": {"x": round(gx, 3), "y": round(gy, 3), "theta": 0.0},
+    }
+
+
+def _obstacle_dicts(doc: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert scene props to scenario-world obstacle entries."""
+    from sim.scene_loader import _prop_obstacle
+
+    out: list[dict[str, Any]] = []
+    for prop in doc.get("props", []):
+        p = prop.get("pose", {})
+        obs = _prop_obstacle(
+            str(prop.get("kind", "prop")),
+            float(p.get("x", 0.0)),
+            float(p.get("y", 0.0)),
+            float(prop.get("scale", 1.0)),
+            theta=float(p.get("theta", 0.0)),
+        )
+        if obs.type == "circle":
+            out.append({"type": "circle", "center": [obs.center[0], obs.center[1]], "radius": obs.radius, "kind": obs.kind})
+        else:
+            out.append({"type": "box", "center": [obs.center[0], obs.center[1]], "size": [obs.size[0], obs.size[1]], "kind": obs.kind})
+    return out
+
+
+def generate_track_scenario(
+    seed: int,
+    kind: str,
+    *,
+    embodiment: str = "configs/racing.yaml",
+    duration_sec: float = 120.0,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """Headless scenario dict: drive the full loop back to the start/finish line."""
+    doc = generate_track_doc(seed, kind)
+    size = doc["meta"]["size"]
+    spawn = doc["ego_spawn"]
+    goal = doc["summon_goal"]
+    instinct: dict[str, Any] = {}
+    if provider:
+        instinct["provider"] = provider
+    if model:
+        instinct["provider"] = "learned"
+        instinct["model"] = model
+    scenario: dict[str, Any] = {
+        "name": doc["meta"]["name"],
+        "world": {"size": size, "obstacles": _obstacle_dicts(doc)},
+        "agent": {"spawn": spawn, "embodiment": embodiment},
+        "mission": {"type": "summon", "goal": goal},
+        "duration_sec": duration_sec,
+        "assert": [{"type": "no_collision"}, {"type": "arrive_within", "max_sec": duration_sec}],
+    }
+    if instinct:
+        scenario["instinct"] = instinct
+    return scenario
+
+
+def load_benchmark(path: str | Any) -> list[dict[str, Any]]:
+    """Read a benchmark manifest: {tracks: [{name, kind, seed}, ...]}."""
+    from canopy.runtime.config import load_yaml
+
+    data = load_yaml(path)
+    tracks = data.get("tracks", [])
+    out = []
+    for t in tracks:
+        out.append({
+            "name": str(t.get("name", f"{t.get('kind')}_{t.get('seed')}")),
+            "kind": str(t["kind"]),
+            "seed": int(t["seed"]),
+        })
+    return out

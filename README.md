@@ -64,9 +64,22 @@ python scripts/eval_checkpoints.py --all                 # every models/*.onnx
 python scripts/eval_checkpoints.py --checkpoint models/racing_v1.onnx
 python scripts/eval_checkpoints.py --provider placeholder  # rules baseline
 
+# Racing benchmark: seeded circuits (oval/kidney/figure8/slalom) from benchmarks/tracks.yaml
+# Scores every checkpoint over all tracks: finished count, collisions, mean lap time
+python scripts/eval_checkpoints.py --benchmark benchmarks/tracks.yaml --all
+
 # Or a single scenario run (CI gate)
 canopy test --headless --scenario sim/scenarios/stop_before_obstacle.yaml
 ```
+
+## Benchmark tracks
+
+`sim/trackgen.py` generates closed circuits deterministically per `(kind, seed)`:
+cone gates on the centerline (soft), barrier curbs at the edges (hard), road
+segments so lane-following has a lane graph. `benchmarks/tracks.yaml` pins 8
+tracks (2 per kind). A run finishes when the rover crosses the start/finish
+line (`arrive_within` assert); that time is the lap. Add tracks by appending
+to the manifest — seeds keep them reproducible.
 
 Point `configs/rc_rover.yaml` at a checkpoint with `instinct.model`.
 

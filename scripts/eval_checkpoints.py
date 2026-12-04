@@ -27,58 +27,76 @@ if str(ROOT) not in sys.path:
 
 from canopy.runtime.config import load_yaml
 from canopy.runtime.loop import run_scenario
+from sim.trackgen import generate_track_scenario, load_benchmark
 
 DEFAULT_SCENARIO = ROOT / "sim" / "scenarios" / "race_loop.yaml"
-
-
-def _goal_of(scenario: dict) -> tuple[float, float] | None:
-    m = scenario.get("mission", {})
-    if m.get("type") == "follow_path" and m.get("waypoints"):
-        w = m["waypoints"][-1]
-        return float(w["x"]), float(w["y"])
-    if m.get("type") == "summon":
-        g = m.get("goal", {})
-        return float(g.get("x", 0.0)), float(g.get("y", 0.0))
-    return None
+DEFAULT_BENCHMARK = ROOT / "benchmarks" / "tracks.yaml"
 
 
 async def _eval_one(scenario_path: Path, instinct_override: dict) -> dict:
     scenario = load_yaml(scenario_path)
     if instinct_override:
         scenario["instinct"] = {**scenario.get("instinct", {}), **instinct_override}
-    with tempfile.NamedTemporaryFile(
-        "w", suffix=".yaml", delete=False, dir=ROOT
-    ) as fh:
-        import yaml
+    return await _run_scenario_dict(scenario)
 
+
+async def _run_scenario_dict(scenario: dict) -> dict:
+    """Run an in-memory scenario through run_scenario (written to a temp file)."""
+    import yaml
+
+    with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, dir=ROOT) as fh:
         yaml.safe_dump(scenario, fh)
         tmp = Path(fh.name)
     try:
         result, failures = await run_scenario(str(tmp))
     finally:
         tmp.unlink(missing_ok=True)
-    goal = _goal_of(scenario)
-    final = result.final_pose
-    dist_goal = (
-        math.hypot(goal[0] - final.x, goal[1] - final.y) if goal else float("nan")
-    )
     emb = load_yaml(ROOT / scenario.get("agent", {}).get("embodiment", "configs/rc_rover.yaml"))
     control_hz = float(emb.get("runtime", {}).get("control_hz", 30))
+    goal = (scenario.get("mission", {}).get("goal") or {})
+    gx, gy = float(goal.get("x", 0.0)), float(goal.get("y", 0.0))
+    final = result.final_pose
     return {
         "collided": result.collided,
         "min_dist": result.min_obstacle_distance,
-        "dist_goal": dist_goal,
+        "dist_goal": math.hypot(gx - final.x, gy - final.y),
+        "arrive_t": result.arrive_t,
         "sim_sec": result.ticks / control_hz,
         "ticks": result.ticks,
         "failures": failures,
     }
 
 
-async def main_async(args: argparse.Namespace) -> int:
-    scenario = Path(args.scenario)
-    if not scenario.is_absolute():
-        scenario = ROOT / scenario
+async def _eval_benchmark(benchmark_path: Path, jobs: list[tuple[str, dict]], duration: float) -> int:
+    tracks = load_benchmark(benchmark_path)
+    print(f"benchmark: {benchmark_path.relative_to(ROOT) if benchmark_path.is_relative_to(ROOT) else benchmark_path} ({len(tracks)} tracks)")
+    for name, override in jobs:
+        laps: list[float] = []
+        collisions = 0
+        min_dists: list[float] = []
+        per_track: list[str] = []
+        for t in tracks:
+            scenario = generate_track_scenario(t["seed"], t["kind"], duration_sec=duration)
+            if override:
+                scenario["instinct"] = {**scenario.get("instinct", {}), **override}
+            r = await _run_scenario_dict(scenario)
+            finished = r["arrive_t"] is not None and not r["collided"]
+            if finished:
+                laps.append(r["arrive_t"])
+            if r["collided"]:
+                collisions += 1
+            min_dists.append(r["min_dist"])
+            per_track.append(f"{t['name']}={'lap %.1fs' % r['arrive_t'] if finished else ('CRASH' if r['collided'] else 'DNF')}")
+        mean_lap = sum(laps) / len(laps) if laps else float("nan")
+        print(
+            f"{name:<28} finished={len(laps)}/{len(tracks)}  collisions={collisions}  "
+            f"mean_lap={mean_lap:>6.1f}s  min_clear={min(min_dists):.2f}m"
+        )
+        print(f"    {' '.join(per_track)}")
+    return 0
 
+
+async def main_async(args: argparse.Namespace) -> int:
     jobs: list[tuple[str, dict]] = []
     if args.provider:
         jobs.append((f"provider:{args.provider}", {"provider": args.provider}))
@@ -93,6 +111,16 @@ async def main_async(args: argparse.Namespace) -> int:
     if not jobs:
         print("nothing to evaluate: pass --checkpoint, --all or --provider", file=sys.stderr)
         return 2
+
+    if args.benchmark:
+        bpath = Path(args.benchmark)
+        if not bpath.is_absolute():
+            bpath = ROOT / bpath
+        return await _eval_benchmark(bpath, jobs, args.duration)
+
+    scenario = Path(args.scenario)
+    if not scenario.is_absolute():
+        scenario = ROOT / scenario
 
     print(f"scenario: {scenario.relative_to(ROOT) if scenario.is_relative_to(ROOT) else scenario}")
     print(f"{'checkpoint':<28} {'collided':<9} {'min_dist':>8} {'dist_goal':>9} {'sim_s':>6}  asserts")
@@ -112,6 +140,8 @@ def main() -> int:
     ap.add_argument("--all", action="store_true", help="evaluate every models/*.onnx")
     ap.add_argument("--provider", default=None, help="evaluate a built-in provider (e.g. placeholder)")
     ap.add_argument("--scenario", default=str(DEFAULT_SCENARIO), help="scenario YAML")
+    ap.add_argument("--benchmark", default=None, help="benchmark manifest YAML (e.g. benchmarks/tracks.yaml); scores every track per checkpoint")
+    ap.add_argument("--duration", type=float, default=120.0, help="per-track sim seconds in benchmark mode")
     args = ap.parse_args()
     return asyncio.run(main_async(args))
 

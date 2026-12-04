@@ -1,0 +1,13 @@
+# Racing benchmark tracks — fixed seeds, fully reproducible.
+# Each entry generates a closed circuit via sim/trackgen.py.
+# Evaluate a checkpoint over the whole set:
+#   python scripts/eval_checkpoints.py --benchmark benchmarks/tracks.yaml --all
+tracks:
+  - { name: oval_a,    kind: oval,    seed: 11 }
+  - { name: oval_b,    kind: oval,    seed: 23 }
+  - { name: kidney_a,  kind: kidney,  seed: 7 }
+  - { name: kidney_b,  kind: kidney,  seed: 19 }
+  - { name: figure8_a, kind: figure8, seed: 5 }
+  - { name: figure8_b, kind: figure8, seed: 31 }
+  - { name: slalom_a,  kind: slalom,  seed: 13 }
+  - { name: slalom_b,  kind: slalom,  seed: 29 }
