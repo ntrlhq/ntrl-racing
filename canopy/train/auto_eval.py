@@ -256,6 +256,7 @@ def buffer_sample_from_instinct(
     episode: int,
     teacher: str = "instinct",
     summon_goal: Pose | None = None,
+    ranges: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One BC row: ego cam + on-policy Instinct path."""
     from canopy.log.demo import InstinctDemoLogger
@@ -272,6 +273,7 @@ def buffer_sample_from_instinct(
             "frame": pose.frame,
         },
         "odometry": {"vx": vx, "omega": omega},
+        "ranges": ranges or {},
         "teleop": {"throttle": 0.0, "steer": 0.0},
         "cmd": {"target_velocity": cmd_v, "target_curvature": cmd_k},
         "teacher_path": [{"x": d.x, "y": d.y, "t": d.t} for d in instinct_path],

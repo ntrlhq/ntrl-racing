@@ -27,7 +27,7 @@ class InstinctNet(nn.Module):
         )
 
     def forward(self, image: torch.Tensor, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # image: B,3,H,W  state: B,2 (vx, omega)
+        # image: B,3,H,W  state: B,STATE_DIM (vx, omega, ranges…); image may be zeros (headless training)
         feat = self.cnn(image).flatten(1)
         x = torch.cat([feat, state], dim=1)
         out = self.head(x)

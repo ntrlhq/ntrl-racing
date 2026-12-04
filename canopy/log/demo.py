@@ -67,6 +67,7 @@ class InstinctDemoLogger:
         image: np.ndarray | None = None,
         vx: float = 0.0,
         omega: float = 0.0,
+        ranges: dict[str, Any] | None = None,
         extra: dict[str, Any] | None = None,
     ) -> None:
         jpeg_b64 = self.encode_image_jpeg(image)
@@ -74,6 +75,7 @@ class InstinctDemoLogger:
             "t": t,
             "pose": asdict(pose),
             "odometry": {"vx": vx, "omega": omega},
+            "ranges": ranges or {},
             "teleop": {"throttle": throttle, "steer": steer},
             "cmd": {
                 "target_velocity": target_velocity,

@@ -1193,6 +1193,12 @@ class LiveSession:
                     image=self.last_ego_image,
                     vx=vx,
                     omega=omega,
+                    ranges={
+                        "ahead": self.last_observation_ranges.get("ahead"),
+                        "left": self.last_observation_ranges.get("left"),
+                        "right": self.last_observation_ranges.get("right"),
+                        "soft_ahead": self.last_observation_ranges.get("soft_ahead"),
+                    },
                     extra=extra or None,
                 )
                 self.next_demo_t = self.sim_t + self.demo_period
@@ -1279,6 +1285,12 @@ class LiveSession:
                     episode=at.episode_index,
                     teacher="instinct",
                     summon_goal=self.summon_goal,
+                    ranges={
+                        "ahead": observation.obstacle_range_ahead,
+                        "left": observation.obstacle_range_left,
+                        "right": observation.obstacle_range_right,
+                        "soft_ahead": observation.soft_range_ahead,
+                    },
                 )
             )
             self.next_demo_t = self.sim_t + self.demo_period

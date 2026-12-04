@@ -29,6 +29,7 @@ from canopy.instinct.learned import (
     IMG_H,
     IMG_W,
     N_DOTS,
+    RANGE_NORM_M,
     STATE_DIM,
     preprocess_image,
 )
@@ -67,15 +68,34 @@ def _decode_image(row: dict) -> np.ndarray | None:
         return None
 
 
+def _norm_range(v: Any) -> float:
+    if v is None:
+        return 1.0
+    try:
+        return max(0.0, min(RANGE_NORM_M, float(v))) / RANGE_NORM_M
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def row_to_tensors(row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, int] | None:
     img = _decode_image(row)
-    if img is None:
-        # Never train on missing-camera rows (would become all-black frames)
-        return None
-    image_t = preprocess_image(img)
+    # Camera-less rows (headless collection) train on a zero image — the
+    # state vector (odometry + ranges) still carries the signal.
+    image_t = preprocess_image(img) if img is not None else np.zeros((1, 3, IMG_H, IMG_W), dtype=np.float32)
     odom = row.get("odometry") or {}
+    ranges = row.get("ranges") or {}
+    vx = float(odom.get("vx", 0.0))
+    omega = float(odom.get("omega", 0.0))
     state = np.asarray(
-        [[float(odom.get("vx", 0.0)), float(odom.get("omega", 0.0))]],
+        [[
+            max(-2.0, min(2.0, vx / 4.0)),
+            max(-2.0, min(2.0, omega / 2.0)),
+            _norm_range(ranges.get("ahead")),
+            _norm_range(ranges.get("left")),
+            _norm_range(ranges.get("right")),
+            _norm_range(ranges.get("soft_ahead")),
+            0.0,
+        ]],
         dtype=np.float32,
     )
     tpath = row.get("teacher_path") or []
@@ -93,28 +113,33 @@ def row_to_tensors(row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, int] 
     return image_t[0], state[0], path, di
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser(description="Train Instinct BC → ONNX")
-    ap.add_argument("--data", nargs="+", required=True, help="JSONL glob(s)")
-    ap.add_argument("--out", default="models/instinct_v0.onnx")
-    ap.add_argument("--epochs", type=int, default=40)
-    ap.add_argument("--batch", type=int, default=32)
-    ap.add_argument("--lr", type=float, default=1e-3)
-    ap.add_argument("--seed", type=int, default=0)
-    args = ap.parse_args()
+def train(
+    data_patterns: list[str],
+    out: str,
+    *,
+    init: str | None = None,
+    epochs: int = 40,
+    batch: int = 32,
+    lr: float = 1e-3,
+    seed: int = 0,
+    verbose: bool = True,
+) -> bool:
+    """Train Instinct BC → ONNX (+ .pt next to it). Returns success.
 
+    ``init`` fine-tunes from an existing .pt checkpoint instead of scratch.
+    """
     try:
         import torch
         import torch.nn.functional as F
         from torch.utils.data import DataLoader, TensorDataset
     except ImportError:
         print("Install train extras: pip install -e \".[train]\"", file=sys.stderr)
-        return 1
+        return False
 
-    random.seed(args.seed)
-    torch.manual_seed(args.seed)
+    random.seed(seed)
+    torch.manual_seed(seed)
 
-    rows, bad_lines = _load_rows(args.data)
+    rows, bad_lines = _load_rows(data_patterns)
     samples = []
     skipped_stop = 0
     skipped_reverse = 0
@@ -139,7 +164,7 @@ def main() -> int:
         samples.append(item)
     if len(samples) < 10:
         print(f"Need ≥10 usable samples, got {len(samples)} from {len(rows)} rows", file=sys.stderr)
-        return 1
+        return False
 
     images = torch.from_numpy(np.stack([s[0] for s in samples]))
     states = torch.from_numpy(np.stack([s[1] for s in samples]))
@@ -154,27 +179,46 @@ def main() -> int:
     def subset(idx: torch.Tensor) -> TensorDataset:
         return TensorDataset(images[idx], states[idx], paths[idx], drives[idx])
 
-    train_loader = DataLoader(subset(train_idx), batch_size=args.batch, shuffle=True)
-    val_loader = DataLoader(subset(val_idx), batch_size=args.batch)
+    train_loader = DataLoader(subset(train_idx), batch_size=batch, shuffle=True)
+    val_loader = DataLoader(subset(val_idx), batch_size=batch)
 
     device = torch.device("cpu")
     model = InstinctNet().to(device)
-    opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+    if init:
+        init_path = Path(init)
+        if not init_path.is_absolute():
+            init_path = ROOT / init_path
+        blob = torch.load(init_path, map_location=device, weights_only=True)
+        state = blob["model"] if isinstance(blob, dict) and "model" in blob else blob
+        # Legacy checkpoints may have a different state width — keep only the
+        # tensors whose shapes still match (the head input layer re-inits).
+        current = model.state_dict()
+        filtered = {
+            k: v for k, v in state.items()
+            if k in current and current[k].shape == v.shape
+        }
+        skipped = sorted(set(state) - set(filtered))
+        model.load_state_dict(filtered, strict=False)
+        if verbose:
+            note = f" (partial: re-init {skipped})" if skipped else ""
+            print(f"fine-tuning from {init_path}{note}")
+    opt = torch.optim.Adam(model.parameters(), lr=lr)
 
     # Class weights from remaining labels (stop already dropped)
     counts = torch.bincount(drives, minlength=len(DRIVE_LABELS)).float().clamp(min=1.0)
     class_w = (counts.sum() / (len(DRIVE_LABELS) * counts)).to(device)
 
-    print(
-        f"samples={n} skipped_stop={skipped_stop} skipped_reverse={skipped_reverse} "
-        f"bad_rows={skipped_bad + bad_lines} "
-        f"train={len(train_idx)} val={len(val_idx)} img={IMG_H}x{IMG_W} "
-        f"state={STATE_DIM} dot={DOT_DIM}"
-    )
+    if verbose:
+        print(
+            f"samples={n} skipped_stop={skipped_stop} skipped_reverse={skipped_reverse} "
+            f"bad_rows={skipped_bad + bad_lines} "
+            f"train={len(train_idx)} val={len(val_idx)} img={IMG_H}x{IMG_W} "
+            f"state={STATE_DIM} dot={DOT_DIM}"
+        )
 
     best_val = float("inf")
     best_state = None
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(1, epochs + 1):
         model.train()
         tr_loss = 0.0
         for img, st, yp, yd in train_loader:
@@ -199,23 +243,47 @@ def main() -> int:
         if va_loss < best_val:
             best_val = va_loss
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
-        if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
+        if verbose and (epoch == 1 or epoch % 5 == 0 or epoch == epochs):
             print(f"epoch {epoch:3d}  train={tr_loss:.4f}  val={va_loss:.4f}")
 
     if best_state is not None:
         model.load_state_dict(best_state)
 
-    out = Path(args.out)
-    if not out.is_absolute():
-        out = ROOT / out
-    out.parent.mkdir(parents=True, exist_ok=True)
-    pt_path = out.with_suffix(".pt")
+    out_path = Path(out)
+    if not out_path.is_absolute():
+        out_path = ROOT / out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    pt_path = out_path.with_suffix(".pt")
     torch.save({"model": model.state_dict(), "drive_labels": DRIVE_LABELS}, pt_path)
-    export_onnx(model, str(out))
-    print(f"wrote {pt_path}")
-    print(f"wrote {out}")
-    print("Set instinct.provider: learned and instinct.model to this onnx, then restart canopy test.")
-    return 0
+    export_onnx(model, str(out_path))
+    if verbose:
+        print(f"wrote {pt_path}")
+        print(f"wrote {out_path}")
+    return True
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Train Instinct BC → ONNX")
+    ap.add_argument("--data", nargs="+", required=True, help="JSONL glob(s)")
+    ap.add_argument("--out", default="models/instinct_v0.onnx")
+    ap.add_argument("--init", default=None, help="optional .pt checkpoint to fine-tune from")
+    ap.add_argument("--epochs", type=int, default=40)
+    ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+    ok = train(
+        args.data,
+        args.out,
+        init=args.init,
+        epochs=args.epochs,
+        batch=args.batch,
+        lr=args.lr,
+        seed=args.seed,
+    )
+    if ok and not args.out:
+        print("Set instinct.provider: learned and instinct.model to this onnx, then restart.")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

@@ -25,8 +25,11 @@ _log = logging.getLogger(__name__)
 DRIVE_LABELS = ("stop", "crawl", "maintain", "accelerate")
 IMG_H, IMG_W = 64, 64
 N_DOTS = 10
-STATE_DIM = 2  # vx, omega
+# State vector: vx, omega, hard ranges (ahead/left/right), soft range ahead —
+# normalized. Lets checkpoints train headless (no camera) on lidar + odometry.
+STATE_DIM = 7
 DOT_DIM = 2  # x, y per dot
+RANGE_NORM_M = 20.0
 HARD_NOTICE_M = 4.0
 SOFT_NOTICE_M = 4.0
 BYPASS_LATERAL_M = 2.2
@@ -111,6 +114,28 @@ def ego_goal(pose: Pose, goal: Pose | None) -> tuple[float, float]:
     fwd = max(-GOAL_CLIP_M, min(GOAL_CLIP_M, fwd))
     left = max(-GOAL_CLIP_M, min(GOAL_CLIP_M, left))
     return float(fwd), float(left)
+
+
+def _norm_range(r: float | None) -> float:
+    """None (unknown) → 1.0 (max range); else clip to [0, RANGE_NORM_M] and scale."""
+    if r is None:
+        return 1.0
+    return max(0.0, min(RANGE_NORM_M, float(r))) / RANGE_NORM_M
+
+
+def state_features(obs: Observation) -> list[float]:
+    """Normalized state vector: vx, omega, hard ahead/left/right, soft ahead."""
+    vx = float(obs.odometry.vx) if obs.odometry is not None else 0.0
+    omega = float(obs.odometry.omega) if obs.odometry is not None else 0.0
+    return [
+        max(-2.0, min(2.0, vx / 4.0)),
+        max(-2.0, min(2.0, omega / 2.0)),
+        _norm_range(obs.obstacle_range_ahead),
+        _norm_range(obs.obstacle_range_left),
+        _norm_range(obs.obstacle_range_right),
+        _norm_range(obs.soft_range_ahead),
+        0.0,  # reserved
+    ][:STATE_DIM]
 
 
 def _path_mean_x(path: list[PathDot]) -> float:
@@ -353,13 +378,8 @@ class LearnedInstinct:
         """Synchronous model path — preprocess + ONNX + decode. Runs on a
         worker thread; touches only locals and read-only session state."""
         img = preprocess_image(input.observation.image)
-        vx = 0.0
-        omega = 0.0
-        if input.observation.odometry is not None:
-            vx = float(input.observation.odometry.vx)
-            omega = float(input.observation.odometry.omega)
-        feats = [vx, omega]
-        # Older checkpoints with extra state inputs get zeros for the rest
+        feats = state_features(input.observation)
+        # Checkpoints with a different state width get truncated / zero-padded
         feats = (feats + [0.0] * self._state_dim)[: self._state_dim]
         state = np.asarray([feats], dtype=np.float32)
 

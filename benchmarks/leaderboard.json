@@ -1,0 +1,40 @@
+[
+  {
+    "round": 1,
+    "model": "models/racing_r1.onnx",
+    "pt": "models/racing_r1.pt",
+    "params": {
+      "episodes": 1,
+      "wilds": 0,
+      "epochs": 2,
+      "batch": 8,
+      "lr": 0.0005,
+      "episode_sec": 8.0,
+      "teacher": "placeholder",
+      "finetune": true
+    },
+    "data_samples": 35,
+    "collect": {
+      "arrived": 2,
+      "collided": 0
+    },
+    "metrics": {
+      "tracks": 2,
+      "finished": 0,
+      "collisions": 0,
+      "mean_lap": null,
+      "min_clear": 1.1772273074682666,
+      "per_track": {
+        "oval_a": {
+          "lap": null,
+          "collided": false
+        },
+        "oval_b": {
+          "lap": null,
+          "collided": false
+        }
+      }
+    },
+    "ts": "2026-12-04T20:16:55Z"
+  }
+]
