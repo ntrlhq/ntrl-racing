@@ -10,6 +10,7 @@ import math
 import os
 import secrets
 import webbrowser
+from pathlib import Path
 from typing import Any, Callable, Iterable
 from urllib.parse import quote
 
@@ -18,9 +19,9 @@ from aiohttp import WSMsgType, web
 from canopy.bridge.session import PLATFORM_CONFIGS, LiveSession
 
 _log = logging.getLogger(__name__)
-# Canopy Command (ntrlhq/canopy-command) dev server; its /ego.html renders the
-# ego camera and streams `ego_frame` back over /ws.
-EGO_UI_URL = "http://localhost:5173/ego.html"
+# In-repo racing sim UI (web/), served by this bridge at /ui/.
+WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+UI_PATH = "/ui/"
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _WILDCARD_BINDS = frozenset({"", "0.0.0.0", "::"})
@@ -32,8 +33,8 @@ MAX_EPISODES = 200
 async def _index(request: web.Request) -> web.Response:
     return web.Response(
         text=(
-            "Canopy bridge. Open the ego sim in Canopy Command (ntrlhq/canopy-command, "
-            "`npm run dev`) with the URL `canopy test` printed.\n"
+            "NTRL Racing bridge. Open the racing sim at /ui/ with the URL "
+            "`ntrl-racing test` printed.\n"
         ),
         content_type="text/plain",
     )
@@ -158,6 +159,24 @@ async def _handle_client_unlocked(
                 size_t = None
         payload = session.generate_and_install(seed_i, size=size_t, pending=False)
         send(payload)
+    elif typ == "generate_track":
+        from sim.trackgen import TRACK_KINDS
+
+        kind = str(data.get("kind") or "oval")
+        if kind not in TRACK_KINDS:
+            raise ValueError(f"unknown track kind {kind!r}")
+        seed = data.get("seed")
+        try:
+            seed_i = int(seed) if seed is not None else None
+        except (TypeError, ValueError):
+            seed_i = None
+        if session.auto_train.active:
+            session.stop_auto_train()
+        if session.pilot_curriculum.active:
+            session.stop_pilot_curriculum()
+        payload = session.generate_track(seed_i, kind, pending=False)
+        send(payload)
+        send({"type": "event", "name": "track", "detail": f"{kind} seed={payload.get('seed')}"})
     elif typ == "edit_scene":
         scene = data.get("scene")
         if isinstance(scene, dict):
@@ -419,6 +438,13 @@ def create_app(
     app["token"] = token or secrets.token_urlsafe(32)
     app.router.add_get("/", _index)
     app.router.add_get("/ws", _ws_handler)
+    if WEB_DIR.is_dir():
+
+        async def _ui_index(request: web.Request) -> web.Response:
+            raise web.HTTPFound(UI_PATH + "index.html")
+
+        app.router.add_get(UI_PATH, _ui_index)
+        app.router.add_static(UI_PATH, WEB_DIR, show_index=False)
     app.on_startup.append(_on_startup)
     app.on_cleanup.append(_on_cleanup)
     return app
@@ -444,9 +470,9 @@ async def run_bridge(
     await site.start()
     ui_host = "127.0.0.1" if _normalize_host(host) in _WILDCARD_BINDS else _url_host(host)
     ws_url = f"ws://{ui_host}:{port}/ws"
-    print(f"canopy bridge on {ws_url}")
-    url = f"{EGO_UI_URL}?ws={ws_url}&token={quote(app['token'], safe='')}"
-    print(f"Canopy Command ego sim: {url}")
+    print(f"ntrl-racing bridge on {ws_url}")
+    url = f"http://{ui_host}:{port}{UI_PATH}?ws={ws_url}&token={quote(app['token'], safe='')}"
+    print(f"racing sim: {url}")
     if open_browser:
         webbrowser.open(url)
     try:

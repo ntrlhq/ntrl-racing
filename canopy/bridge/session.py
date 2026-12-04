@@ -38,6 +38,7 @@ from canopy.types import (
     SummonMission,
     WorldModel,
 )
+from sim.lap import LapTracker
 from sim.scene_loader import (
     NpcState,
     PedestrianState,
@@ -49,6 +50,7 @@ from sim.scene_loader import (
     step_npcs,
     step_pedestrians,
 )
+from sim.trackgen import TRACK_KINDS, generate_track_doc
 from canopy.train.auto_eval import (
     AutoTrainState,
     EpisodeScore,
@@ -138,6 +140,9 @@ class LiveSession:
     guide_path: list[dict[str, float]] = field(default_factory=list)
     _guide_from: tuple[float, float] | None = None
     next_guide_t: float = 0.0
+    # Racing: lap scoring when the installed scene carries a `lap` block
+    lap_tracker: LapTracker | None = None
+    best_lap: float | None = None
 
     @property
     def summon_goal(self) -> Pose | None:
@@ -239,6 +244,9 @@ class LiveSession:
         seed_npc_rng(scene.worldgen_seed)
         self.npcs = list(scene.npcs)
         self.pedestrians = list(getattr(scene, "pedestrians", []) or [])
+        raw_lap = (scene.raw or {}).get("lap")
+        self.lap_tracker = LapTracker.from_dict(raw_lap) if isinstance(raw_lap, dict) else None
+        self.best_lap = None
         self.world = world_from_config(
             self.config,
             size=scene.size,
@@ -350,7 +358,7 @@ class LiveSession:
             self.summon_goal = None
 
     def _store_scene_sync(self, scene: SceneWorld, *, pending: bool) -> None:
-        if not scene.heightmap:
+        if not scene.heightmap and not scene.raw:
             self.last_scene_sync = None
             self.pending_scene_sync = None
             return
@@ -399,6 +407,29 @@ class LiveSession:
         scene.environment = scene.environment or gw.environment.to_dict()
         scene.worldgen_seed = scene.worldgen_seed if scene.worldgen_seed is not None else gw.seed
         scene.raw = gw.scene
+        self._install_scene(scene, reset_time=False)
+        self._store_scene_sync(scene, pending=pending)
+        self._apply_summon_from_scene(scene, clear_if_missing=True)
+        assert self.last_scene_sync is not None
+        return self.last_scene_sync
+
+    def generate_track(
+        self,
+        seed: int | None = None,
+        kind: str = "oval",
+        *,
+        pending: bool = True,
+    ) -> dict[str, Any]:
+        """Install a seeded racing circuit (sim/trackgen.py) as the live scene."""
+        if kind not in TRACK_KINDS:
+            raise ValueError(f"unknown track kind {kind!r}; choose from {TRACK_KINDS}")
+        if seed is None:
+            import random
+
+            rng = self._auto_rng or random.Random()
+            seed = int(rng.randrange(1, 2_147_483_646))
+        doc = generate_track_doc(int(seed), kind)
+        scene = parse_scene(doc)
         self._install_scene(scene, reset_time=False)
         self._store_scene_sync(scene, pending=pending)
         self._apply_summon_from_scene(scene, clear_if_missing=True)
@@ -1015,6 +1046,14 @@ class LiveSession:
         ]
 
         pose = self.embodiment.read_pose()
+        if self.lap_tracker is not None:
+            # Lap scoring reads the pose only; a completed lap latches best_lap
+            if self.lap_tracker.update(pose.x, pose.y, self.sim_t):
+                if self.lap_tracker.lap_t is not None and (
+                    self.best_lap is None or self.lap_tracker.lap_t < self.best_lap
+                ):
+                    self.best_lap = self.lap_tracker.lap_t
+                self._emit_event("lap", f"{self.best_lap:.2f}s")
         reuse = self._last_full_obs if self._last_full_obs is not None and self.sim_t < self.next_range_t else None
         observation = self.embodiment.build_observation(self.sim_t, reuse=reuse)
         if reuse is None:
@@ -1080,6 +1119,10 @@ class LiveSession:
         if self.driving and (self.last_instinct is None or self.sim_t >= self.next_instinct_t):
             if self.mode == "summon" and self.summon_goal is not None:
                 mission: Any = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
+                if self.lap_tracker is not None and self.lap_tracker.carrot_m > 0.0:
+                    # Rolling goal just ahead on the centerline — drives the full loop
+                    gx, gy, gth = self.lap_tracker.carrot(self.lap_tracker.carrot_m)
+                    mission.goal = Pose(x=gx, y=gy, theta=gth)
             elif self.mode == "pilot" and self.pilot_curriculum.active and self.summon_goal is not None:
                 # Ghost Summon path while you drive the curriculum goal
                 mission = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
@@ -1516,6 +1559,15 @@ class LiveSession:
             g0 = self.summon_waypoints[0]
             goal = {"x": g0.x, "y": g0.y, "theta": g0.theta}
         self._record_telemetry(pose)
+        lap = None
+        if self.lap_tracker is not None:
+            lap = {
+                "lap_t": self.lap_tracker.lap_t,
+                "best": self.best_lap,
+                "progress": self.lap_tracker.progress,
+                "max_lateral": self.lap_tracker.max_lateral,
+                "off_track_sec": self.lap_tracker.off_track_sec,
+            }
         return state_payload(
             t=self.sim_t,
             driving=self.driving,
@@ -1545,6 +1597,7 @@ class LiveSession:
             guide_path=self.guide_path,
             events=events,
             platform=self.platform,
+            lap=lap,
         )
 
     def _record_telemetry(self, pose: Pose) -> TelemetryFrame:

@@ -78,4 +78,6 @@ leaderboard updates; don't commit `logs/`.
 - Don't change the `InstinctOutput` schema (`canopy/types.py`) without docs + tests.
 - Instinct owns driving; the only kills are HUD Stop and `canopy estop`.
 - Before finishing any code change: `.venv/bin/python -m pytest -q` must pass.
-- The web sim frontend lives in ntrlhq/canopy-command (`/ego.html`), not here.
+- The racing sim UI is in-repo: `web/` served by the bridge at `/ui/`
+  (`ntrl-racing test` opens it). Drive with Pilot mode (WASD) to collect
+  demos; `generate_track` loads benchmark circuits with lap scoring.

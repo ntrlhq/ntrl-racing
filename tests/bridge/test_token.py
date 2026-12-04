@@ -50,7 +50,7 @@ def test_create_app_keeps_random_token_default() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("open_browser", [True, False])
-async def test_run_bridge_encodes_token_in_ego_url(monkeypatch, capsys, open_browser) -> None:
+async def test_run_bridge_encodes_token_in_ui_url(monkeypatch, capsys, open_browser) -> None:
     token = "fixed+token&with#fragment"
     opened = []
 
@@ -84,7 +84,7 @@ async def test_run_bridge_encodes_token_in_ego_url(monkeypatch, capsys, open_bro
     monkeypatch.setattr(server.asyncio, "sleep", stop)
     with pytest.raises(StopBridge):
         await server.run_bridge(token=token, open_browser=open_browser)
-    url = capsys.readouterr().out.split("Canopy Command ego sim: ")[1].strip()
+    url = capsys.readouterr().out.split("racing sim: ")[1].strip()
     assert "token=fixed%2Btoken%26with%23fragment" in url
     assert parse_qs(urlsplit(url).query)["token"] == [token]
     assert not urlsplit(url).fragment

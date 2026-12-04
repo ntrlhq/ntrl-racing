@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NTRL Racing</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <header>
+        <h1>NTRL<span>RACING</span></h1>
+        <div id="conn" class="pill bad">offline</div>
+      </header>
+
+      <section class="card">
+        <h2>Track</h2>
+        <div id="kinds" class="btnrow"></div>
+        <div class="row">
+          <input id="seed" type="number" placeholder="seed (random)" min="1" />
+          <button id="gen" class="btn accent">Generate</button>
+        </div>
+        <div id="bench" class="bench"></div>
+      </section>
+
+      <section class="card">
+        <h2>Drive</h2>
+        <div class="btnrow">
+          <button id="start" class="btn">Start</button>
+          <button id="stop" class="btn danger">Stop</button>
+        </div>
+        <div class="btnrow">
+          <button class="btn mode" data-mode="roam">Roam</button>
+          <button class="btn mode" data-mode="pilot">Pilot</button>
+          <button class="btn mode" data-mode="summon">Summon</button>
+        </div>
+        <p class="hint">Pilot: WASD / arrows. Click map in Summon to set a goal.</p>
+      </section>
+
+      <section class="card">
+        <h2>Training</h2>
+        <div class="btnrow">
+          <button id="autotrain" class="btn">Auto-train</button>
+          <button id="curriculum" class="btn">Pilot curriculum</button>
+        </div>
+        <div class="row">
+          <label for="speed">sim speed</label>
+          <input id="speed" type="range" min="1" max="20" value="1" />
+          <span id="speedv">1×</span>
+        </div>
+      </section>
+
+      <section class="card grow">
+        <h2>Events</h2>
+        <ul id="events"></ul>
+      </section>
+    </aside>
+
+    <main id="stage">
+      <canvas id="map"></canvas>
+      <div id="hud">
+        <div class="stat"><label>speed</label><b id="hud-speed">0.0</b><small>m/s</small></div>
+        <div class="stat"><label>lap</label><b id="hud-lap">–</b><small>current</small></div>
+        <div class="stat"><label>best</label><b id="hud-best">–</b><small>lap</small></div>
+        <div class="stat grow"><label>progress</label>
+          <div id="prog"><div id="progfill"></div></div>
+        </div>
+        <div class="stat"><label>mode</label><b id="hud-mode">idle</b><small id="hud-drive"></small></div>
+      </div>
+      <div id="thinking"></div>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>

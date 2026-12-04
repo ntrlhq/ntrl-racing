@@ -1,0 +1,96 @@
+"""Racing sim wiring: generate_track scenes, lap scoring in state, /ui served."""
+
+from __future__ import annotations
+
+import pytest
+from aiohttp.test_utils import TestClient, TestServer
+
+from canopy.bridge.server import create_app
+from canopy.bridge.session import LiveSession
+from sim.trackgen import TRACK_KINDS
+
+
+@pytest.mark.asyncio
+async def test_generate_track_installs_lap_scene() -> None:
+    session = LiveSession()
+    await session.start()
+    payload = session.generate_track(11, "oval", pending=False)
+    assert payload["type"] == "scene_sync"
+    assert session.scene is not None
+    assert session.lap_tracker is not None
+    assert session.lap_tracker.perimeter > 50
+    assert session.best_lap is None
+    # wilds have no lap block
+    session.generate_and_install(3, pending=False)
+    assert session.lap_tracker is None
+
+
+@pytest.mark.asyncio
+async def test_state_carries_lap_and_completes_on_loop() -> None:
+    session = LiveSession()
+    await session.start()
+    session.generate_track(7, "kidney", pending=False)
+    session.set_mode("summon")
+    session.set_driving(True)
+    # drive the centerline: spawn behind the line, then the whole loop
+    doc_lap = session.scene.raw["lap"]
+    pts = [tuple(p) for p in doc_lap["centerline"]]
+    from canopy.types import Pose
+
+    session.world.set_pose(Pose(pts[-3][0], pts[-3][1], 0.0))
+    state = await session.tick()
+    assert state["lap"] is not None
+    assert state["lap"]["progress"] < 1.0
+    for i, (x, y) in enumerate(pts * 2):
+        session.world.set_pose(Pose(x, y, 0.0))
+        state = await session.tick()
+        if state["lap"]["lap_t"] is not None:
+            break
+    assert state["lap"]["lap_t"] is not None
+    assert session.best_lap is not None
+    assert state["lap"]["best"] == session.best_lap
+
+
+@pytest.mark.asyncio
+async def test_generate_track_message_and_ui_served() -> None:
+    app = create_app(token="tok")
+    async with TestClient(TestServer(app)) as client:
+        # static UI
+        r = await client.get("/ui/index.html")
+        assert r.status == 200
+        body = await r.text()
+        assert "NTRL" in body and "app.js" in body
+        # ws generate_track round-trip
+        ws = await client.ws_connect("/ws?token=tok")
+        await ws.send_json({"type": "hello", "scene": "procedural"})
+        msg = await ws.receive_json()
+        assert msg["type"] == "hello_ok"
+        await ws.send_json({"type": "generate_track", "kind": "slalom", "seed": 13})
+        seen = None
+        for _ in range(10):
+            msg = await ws.receive_json()
+            # the hello may queue a procedural scene_sync first — skip it
+            if msg.get("type") == "scene_sync" and (msg["scene"]["meta"]["name"] or "").startswith("track_"):
+                seen = msg
+                break
+        assert seen is not None
+        assert seen["scene"]["meta"]["name"] == "track_slalom_13"
+        assert "lap" in seen["scene"]
+        # bad kind → error event, not a crash
+        await ws.send_json({"type": "generate_track", "kind": "nope"})
+        for _ in range(5):
+            msg = await ws.receive_json()
+            if msg.get("type") == "event" and msg.get("name") == "error":
+                break
+        else:
+            raise AssertionError("no error event for bad track kind")
+        await ws.close()
+
+
+def test_all_track_kinds_renderable_docs() -> None:
+    from sim.trackgen import generate_track_doc
+
+    for kind in TRACK_KINDS:
+        doc = generate_track_doc(3, kind)
+        assert len(doc["lap"]["centerline"]) > 10
+        assert doc["props"] and doc["roads"]

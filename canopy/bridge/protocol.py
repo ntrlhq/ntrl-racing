@@ -26,6 +26,7 @@ def state_payload(
     summon_waypoints: list[dict[str, float]] | None = None,
     events: list[dict[str, str]] | None = None,
     platform: str = "ugv",
+    lap: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "type": "state",
@@ -48,6 +49,7 @@ def state_payload(
         "control_source": control_source,
         "cmd": cmd or {"target_velocity": 0.0, "target_curvature": 0.0},
         "thinking": thinking or {},
+        "lap": lap,
     }
 
 

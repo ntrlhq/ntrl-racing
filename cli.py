@@ -17,7 +17,7 @@ def main(argv: list[str] | None = None) -> None:
     run_p.add_argument("--sim", action="store_true", help="Use sim embodiment")
     run_p.add_argument("--duration", type=float, default=None, help="Seconds to run")
 
-    test_p = sub.add_parser("test", help="Start the bridge for the ego sim (or run headless scenario)")
+    test_p = sub.add_parser("test", help="Start the racing sim bridge (or run headless scenario)")
     test_p.add_argument(
         "--scenario",
         default="sim/scenarios/stop_before_obstacle.yaml",

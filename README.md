@@ -168,9 +168,22 @@ canopy estop --off
 
 Hardware (`canopy run` without `--sim`) is not wired yet. It exits until that phase.
 
-### Ego sim
+### Racing sim (in-repo)
 
-The sim UI lives in [Canopy Command](https://github.com/ntrlhq/canopy-command) mock mode: its `/ego.html` is the Vite + Three.js viewer for generated wilds. It renders the ego camera and streams `ego_frame` JPEGs over the bridge WebSocket for `LearnedInstinct` and demo collection. Run `npm run dev` in canopy-command, then `canopy test` here and open the ego sim URL it prints. The bridge serves no UI: it only answers requests whose `Host` is a loopback name or the `--host` it binds, and `/ws` requires the per-launch token in the printed URL. When serving the bridge to a browser on another host, set `CANOPY_ALLOWED_HOSTS` to the comma-separated host names it is reached by and `CANOPY_WS_ORIGINS` to the comma-separated page origins (`*` allows any origin; the token is still required).
+The racing simulator lives in `web/` and is served by the bridge itself at
+`/ui/` — no external repo, no build step. `ntrl-racing test` prints and opens
+the URL (token in the query string; the bridge only answers loopback/`--host`
+Host headers and `/ws` requires the token; set `CANOPY_ALLOWED_HOSTS` /
+`CANOPY_WS_ORIGINS` when serving to another host).
+
+The UI renders generated circuits top-down (asphalt ribbon from the lap
+centerline, curbs, cones, trees, start/finish line), the ego car, Instinct's
+path dots and the guide corridor, with a HUD for speed / lap / best lap /
+progress. Sidebar: track kind (oval/kidney/figure8/slalom) + seed, the 8
+benchmark tracks, Start/Stop, Roam/Pilot/Summon, auto-train, pilot
+curriculum, sim speed. Send `{"type":"generate_track","kind":"oval","seed":11}`
+over `/ws` to load a circuit; scenes with a `lap` block get lap scoring
+(`sim/lap.py`) streamed in every `state` message under `lap`.
 
 **Generate** builds a seeded off-road map (hills, trees, bushes, rocks, time of day). `canopy test` starts on one of these. Auto-train and **Pilot curriculum** each use a new world per episode so Instinct sees diverse ego-camera data (you drive the curriculum; Instinct drives auto-train). During curriculum an orange ground path is drawn for the human only; it is hidden from Instinct's ego camera. Physics is 2D; the rover and camera drape onto the heightmap. Spawn→goal is **8–35 m** on the default 80 m map, and a rover-width path must exist around trees and rocks (bushes are soft and do not block). On a custom map whose usable span is under 8 m, goal distance scales to 25–80% of that span instead of failing generation. Save/load keeps the heightmap, lighting, and seed on the scene document.
 
