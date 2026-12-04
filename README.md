@@ -81,6 +81,31 @@ tracks (2 per kind). A run finishes when the rover crosses the start/finish
 line (`arrive_within` assert); that time is the lap. Add tracks by appending
 to the manifest — seeds keep them reproducible.
 
+## Checkpoint lab (agent training loop)
+
+`scripts/checkpoint_lab.py` is the closed loop an AI agent drives to make
+racing checkpoints better round over round:
+
+```bash
+# one round: collect on-policy demos with the champion on the benchmark
+# tracks → fine-tune champion .pt → benchmark the new ONNX → leaderboard
+# → promote to champion if better → print a JSON report with suggestions
+python scripts/checkpoint_lab.py round --episodes 2 --epochs 15 --lr 5e-4
+
+python scripts/checkpoint_lab.py report          # leaderboard table
+python scripts/checkpoint_lab.py report --json   # machine-readable
+```
+
+State lives in `benchmarks/leaderboard.json` (every round's metrics + params)
+and `benchmarks/champion.json` (current best checkpoint). Each round prints a
+JSON report including a `suggest` block (more episodes, raise episode time,
+which tracks DNF'd) so an agent — or you — can pick the next round's knobs.
+Collection is fully headless (`canopy/train/headless_collect.py`): the state
+vector carries odometry + lidar ranges, so checkpoints train without a camera.
+Run rounds in a loop (or from separate agent sessions) and watch `report` —
+promotion is lexicographic: more laps finished, fewer collisions, lower mean
+lap time.
+
 Point `configs/rc_rover.yaml` at a checkpoint with `instinct.model`.
 
 ## Collect Instinct demos
