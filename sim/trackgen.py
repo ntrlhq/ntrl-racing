@@ -19,7 +19,9 @@ TRACK_KINDS = ("oval", "kidney", "figure8", "slalom")
 
 TRACK_HALF_WIDTH_M = 3.0      # drivable half width (curbs sit at ±this)
 GATE_SPACING_M = 10.0         # cone gate every N meters along the loop
-CURB_SPACING_M = 6.0          # barrier curb every N meters per edge
+GATE_OFFSET_M = 2.0           # each gate is a cone pair this far either side of the centerline
+CARROT_M = 6.0                # rolling route hint: goal this far ahead along the centerline
+CURB_SPACING_M = 6.0          # barrier curb every N meters per edge (gaps are policed by lap off-track timing)
 SAMPLE_SPACING_M = 2.0        # centerline sampling / road segment length
 MARGIN_M = 9.0                # world margin around the track bounding box
 START_BACK_M = 6.0            # spawn this far behind the start/finish line
@@ -63,16 +65,17 @@ def _centerline(kind: str, rng: random.Random) -> list[tuple[float, float]]:
             for i in range(n)
         ]
     if kind == "kidney":
-        # Small semicircle (top) + big semicircle (bottom), joined at the x-axis
-        r1 = rng.uniform(9.0, 13.0)
-        r2 = rng.uniform(14.0, 19.0)
-        n1, n2 = 20, 24
-        pts = [(r1 * math.cos(math.pi * i / n1), r1 * math.sin(math.pi * i / n1)) for i in range(n1 + 1)]
-        cx = r1 - r2  # big semicircle centered so it spans (r1, 0) → (r1 - 2 r2, 0)
-        for i in range(1, n2 + 1):
-            a = -math.pi * i / n2
-            pts.append((cx + r2 * math.cos(a), r2 * math.sin(a)))
-        return pts
+        # Bean-shaped closed curve: an ellipse whose ends are pulled up so the
+        # bottom side is flatter than the top. One smooth loop, no chords.
+        a = rng.uniform(16.0, 22.0)
+        b = rng.uniform(9.0, 12.0)
+        d = rng.uniform(0.35, 0.55) * b
+        n = 64
+        return [
+            (a * math.cos(2 * math.pi * i / n),
+             b * math.sin(2 * math.pi * i / n) + d * math.cos(2 * math.pi * i / n) ** 2)
+            for i in range(n)
+        ]
     if kind == "figure8":
         a = rng.uniform(13.0, 18.0)
         n = 64
@@ -86,8 +89,11 @@ def _centerline(kind: str, rng: random.Random) -> list[tuple[float, float]]:
         # Stadium with a sinusoidal top straight (chicanes) + semicircular ends
         length = rng.uniform(36.0, 48.0)
         half_w = rng.uniform(8.0, 11.0)
-        amp = rng.uniform(2.0, 3.5)
-        n_wig = rng.randint(2, 3)
+        n_wig = 2
+        # Keep chicane curvature gentle: a bend tighter than the half width puts
+        # the inner curb across the racing line
+        k = 2 * math.pi * n_wig / length
+        amp = min(rng.uniform(2.0, 3.5), 0.2 / (k * k))
         return _slalom_loop(length, half_w, amp, n_wig, n_straight=24, n_arc=16)
     raise ValueError(f"unknown track kind {kind!r}")
 
@@ -115,11 +121,31 @@ def _slalom_loop(length: float, half_w: float, amp: float, n_wig: int, n_straigh
     return pts
 
 
+def _blocks_other_stretch(
+    x: float, y: float, idx: int, pts: list[tuple[float, float, float]], clearance: float
+) -> bool:
+    """True if (x, y) sits within `clearance` of a stretch of track far from `idx` along the loop.
+
+    A figure-8 crosses itself: curbs and gates for one branch would otherwise land
+    on the other branch's racing line at the crossing.
+    """
+    n = len(pts)
+    near = max(8, n // 8)  # samples counted as "the same stretch"
+    for j in range(n):
+        gap = abs(j - idx)
+        if min(gap, n - gap) <= near:
+            continue
+        if math.hypot(x - pts[j][0], y - pts[j][1]) < clearance:
+            return True
+    return False
+
+
 def generate_track_doc(seed: int, kind: str, *, half_width: float = TRACK_HALF_WIDTH_M) -> dict[str, Any]:
     """Build a full scene document for a seeded track."""
     if kind not in TRACK_KINDS:
         raise ValueError(f"unknown track kind {kind!r}; choose from {TRACK_KINDS}")
-    rng = random.Random((seed, kind).__hash__() & 0x7FFFFFFF)
+    # String seeds hash deterministically; tuple hash() is randomized per process
+    rng = random.Random(f"{kind}:{seed}")
     raw = _centerline(kind, rng)
     samples = _resample(raw, SAMPLE_SPACING_M)
 
@@ -132,7 +158,8 @@ def generate_track_doc(seed: int, kind: str, *, half_width: float = TRACK_HALF_W
     pts = [(x - cx + size[0] / 2.0, y - cy + size[1] / 2.0, th) for x, y, th in samples]
 
     props: list[dict[str, Any]] = []
-    # Cone gates on the centerline, walking arc length
+    # Cone gates: a soft pair flanking the racing line every GATE_SPACING_M
+    # (a cone on the centerline would be hit by any rover that follows the track)
     arc = 0.0
     gate_at = 0.0
     for i in range(len(pts)):
@@ -142,7 +169,16 @@ def generate_track_doc(seed: int, kind: str, *, half_width: float = TRACK_HALF_W
             arc += math.hypot(x1 - x0, y1 - y0)
         if arc >= gate_at:
             x, y, th = pts[i]
-            props.append({"kind": "cone", "scale": 1.2, "pose": {"x": round(x, 3), "y": round(y, 3), "theta": round(th, 3)}})
+            nx, ny = -math.sin(th), math.cos(th)
+            for side in (1.0, -1.0):
+                cx, cy = x + side * GATE_OFFSET_M * nx, y + side * GATE_OFFSET_M * ny
+                if _blocks_other_stretch(cx, cy, i, pts, 1.2):
+                    continue
+                props.append({
+                    "kind": "cone",
+                    "scale": 1.2,
+                    "pose": {"x": round(cx, 3), "y": round(cy, 3), "theta": round(th, 3)},
+                })
             gate_at = arc + GATE_SPACING_M
     # Barrier curbs on both edges
     arc = 0.0
@@ -156,28 +192,28 @@ def generate_track_doc(seed: int, kind: str, *, half_width: float = TRACK_HALF_W
             x, y, th = pts[i]
             nx, ny = -math.sin(th), math.cos(th)  # left normal
             for side in (1.0, -1.0):
+                bx, by = x + side * half_width * nx, y + side * half_width * ny
+                if _blocks_other_stretch(bx, by, i, pts, half_width + 1.0):
+                    continue
                 props.append({
                     "kind": "barrier",
                     "scale": 1.0,
-                    "pose": {
-                        "x": round(x + side * half_width * nx, 3),
-                        "y": round(y + side * half_width * ny, 3),
-                        "theta": round(th, 3),
-                    },
+                    "pose": {"x": round(bx, 3), "y": round(by, 3), "theta": round(th, 3)},
                 })
             curb_at = arc + CURB_SPACING_M
     # Off-track trees (hard decor)
     n_trees = rng.randint(2, 5)
     for _ in range(n_trees):
-        x, y, th = pts[rng.randrange(len(pts))]
+        k = rng.randrange(len(pts))
+        x, y, th = pts[k]
         nx, ny = -math.sin(th), math.cos(th)
         side = rng.choice((1.0, -1.0))
         d = half_width + rng.uniform(3.0, 6.0)
-        props.append({
-            "kind": "tree",
-            "scale": rng.uniform(0.8, 1.3),
-            "pose": {"x": round(x + side * d * nx, 3), "y": round(y + side * d * ny, 3), "theta": 0.0},
-        })
+        scale = rng.uniform(0.8, 1.3)
+        tx, ty = x + side * d * nx, y + side * d * ny
+        if _blocks_other_stretch(tx, ty, k, pts, half_width + 1.0):
+            continue
+        props.append({"kind": "tree", "scale": scale, "pose": {"x": round(tx, 3), "y": round(ty, 3), "theta": 0.0}})
 
     # Road segments along the centerline (single lane at the center)
     roads: list[dict[str, Any]] = []
@@ -206,6 +242,12 @@ def generate_track_doc(seed: int, kind: str, *, half_width: float = TRACK_HALF_W
         "roads": roads,
         "npcs": [],
         "summon_goal": {"x": round(gx, 3), "y": round(gy, 3), "theta": 0.0},
+        # Lap timing: forward progress along this centerline from the start line
+        "lap": {
+            "centerline": [[round(x, 3), round(y, 3)] for x, y, _ in pts],
+            "half_width": half_width,
+            "carrot_m": CARROT_M,
+        },
     }
 
 
@@ -255,6 +297,7 @@ def generate_track_scenario(
         "world": {"size": size, "obstacles": _obstacle_dicts(doc)},
         "agent": {"spawn": spawn, "embodiment": embodiment},
         "mission": {"type": "summon", "goal": goal},
+        "lap": doc["lap"],
         "duration_sec": duration_sec,
         "assert": [{"type": "no_collision"}, {"type": "arrive_within", "max_sec": duration_sec}],
     }

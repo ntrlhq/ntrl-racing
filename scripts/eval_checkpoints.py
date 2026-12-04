@@ -7,7 +7,8 @@ Usage:
   python scripts/eval_checkpoints.py --provider placeholder # rules baseline
 
 Prints one row per checkpoint: final distance to the goal, collisions,
-min obstacle distance and sim duration. Exit code 0 always — this is a
+min obstacle distance and sim duration. Benchmark mode scores real laps
+(forward progress around the whole circuit; see sim/lap.py). Exit code 0 always — this is a
 measurement tool, not a gate.
 """
 
@@ -61,6 +62,10 @@ async def _run_scenario_dict(scenario: dict) -> dict:
         "min_dist": result.min_obstacle_distance,
         "dist_goal": math.hypot(gx - final.x, gy - final.y),
         "arrive_t": result.arrive_t,
+        "lap_t": result.lap_t,
+        "progress": result.progress,
+        "max_lateral": result.max_lateral,
+        "off_track_sec": result.off_track_sec,
         "sim_sec": result.ticks / control_hz,
         "ticks": result.ticks,
         "failures": failures,
@@ -72,6 +77,7 @@ async def _eval_benchmark(benchmark_path: Path, jobs: list[tuple[str, dict]], du
     print(f"benchmark: {benchmark_path.relative_to(ROOT) if benchmark_path.is_relative_to(ROOT) else benchmark_path} ({len(tracks)} tracks)")
     for name, override in jobs:
         laps: list[float] = []
+        progress: list[float] = []
         collisions = 0
         min_dists: list[float] = []
         per_track: list[str] = []
@@ -80,17 +86,23 @@ async def _eval_benchmark(benchmark_path: Path, jobs: list[tuple[str, dict]], du
             if override:
                 scenario["instinct"] = {**scenario.get("instinct", {}), **override}
             r = await _run_scenario_dict(scenario)
-            finished = r["arrive_t"] is not None and not r["collided"]
+            finished = r["lap_t"] is not None and not r["collided"]
             if finished:
-                laps.append(r["arrive_t"])
+                laps.append(r["lap_t"])
             if r["collided"]:
                 collisions += 1
+            progress.append(float(r["progress"] or 0.0))
             min_dists.append(r["min_dist"])
-            per_track.append(f"{t['name']}={'lap %.1fs' % r['arrive_t'] if finished else ('CRASH' if r['collided'] else 'DNF')}")
-        mean_lap = sum(laps) / len(laps) if laps else float("nan")
+            if finished:
+                per_track.append(f"{t['name']}=lap {r['lap_t']:.1f}s")
+            else:
+                tag = "CRASH" if r["collided"] else "DNF"
+                per_track.append(f"{t['name']}={tag} {100 * progress[-1]:.0f}%")
+        mean_lap = f"{sum(laps) / len(laps):>6.1f}s" if laps else "     -"
         print(
             f"{name:<28} finished={len(laps)}/{len(tracks)}  collisions={collisions}  "
-            f"mean_lap={mean_lap:>6.1f}s  min_clear={min(min_dists):.2f}m"
+            f"progress={100 * sum(progress) / len(progress):>3.0f}%  "
+            f"mean_lap={mean_lap}  min_clear={min(min_dists):.2f}m"
         )
         print(f"    {' '.join(per_track)}")
     return 0

@@ -27,6 +27,7 @@ from canopy.types import (
     SummonMission,
     WorldModel,
 )
+from sim.lap import LapTracker
 from sim.world import SimWorld
 
 
@@ -39,7 +40,12 @@ class RunResult:
     min_obstacle_distance: float
     log_path: str
     stopped: bool
-    arrive_t: float | None = None  # sim time of first arrival at a Summon goal, if any
+    arrive_t: float | None = None  # sim time of first arrival at a Summon goal, or of lap completion
+    # Lap scoring (only when the scenario carries a `lap` block)
+    lap_t: float | None = None  # seconds from first start-line crossing to completing the loop
+    progress: float | None = None  # fraction of the lap covered, 0..1
+    max_lateral: float | None = None  # furthest the rover strayed from the centerline (m)
+    off_track_sec: float | None = None  # time spent beyond the track half width
 
 
 def _mission_from_scenario(scenario: dict) -> Mission:
@@ -88,6 +94,7 @@ async def run_loop(
     print_status: bool = False,
     software_estop_path: Path | None = None,
     realtime: bool = True,
+    lap_tracker: LapTracker | None = None,
 ) -> RunResult:
     """Run the Canopy harness loop against a sim embodiment.
 
@@ -182,8 +189,16 @@ async def run_loop(
             safety.set_software_estop(estop_from_config or estop_flag.exists())
 
             pose = embodiment.read_pose()
-            # Lap timing: first crossing of the start/finish line ends the run
-            if arrive_t is None and isinstance(mission, SummonMission):
+            if lap_tracker is not None:
+                # A lap needs forward progress around the whole loop, not just reaching the line
+                if arrive_t is None and lap_tracker.update(pose.x, pose.y, sim_t):
+                    arrive_t = sim_t
+                    break
+                if lap_tracker.carrot_m > 0.0 and isinstance(mission, SummonMission):
+                    # Rolling route hint: the goal stays just ahead on the centerline
+                    gx, gy, gth = lap_tracker.carrot(lap_tracker.carrot_m)
+                    mission.goal = Pose(x=gx, y=gy, theta=gth)
+            elif arrive_t is None and isinstance(mission, SummonMission):
                 g = mission.goal
                 if math.hypot(pose.x - g.x, pose.y - g.y) <= mission.arrive_radius:
                     arrive_t = sim_t
@@ -260,6 +275,10 @@ async def run_loop(
         log_path=str(logger.path),
         stopped=stopped,
         arrive_t=arrive_t,
+        lap_t=lap_tracker.lap_t if lap_tracker is not None else None,
+        progress=lap_tracker.progress if lap_tracker is not None else None,
+        max_lateral=lap_tracker.max_lateral if lap_tracker is not None else None,
+        off_track_sec=lap_tracker.off_track_sec if lap_tracker is not None else None,
     )
 
 
@@ -295,6 +314,7 @@ async def run_scenario(scenario_path: str) -> tuple[RunResult, list[str]]:
     world = SimWorld.from_scenario(scenario, config)
     mission = _mission_from_scenario(scenario)
     duration = float(scenario.get("duration_sec", 15))
+    lap_tracker = LapTracker.from_dict(scenario["lap"]) if scenario.get("lap") else None
 
     result = await run_loop(
         config,
@@ -303,6 +323,7 @@ async def run_scenario(scenario_path: str) -> tuple[RunResult, list[str]]:
         mission=mission,
         print_status=False,
         realtime=False,
+        lap_tracker=lap_tracker,
     )
 
     failures: list[str] = []

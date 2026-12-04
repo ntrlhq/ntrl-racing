@@ -21,6 +21,7 @@ from canopy.runtime.config import load_yaml
 from canopy.safety.policy import SafetyPolicy
 from canopy.train.auto_eval import buffer_sample_from_instinct
 from canopy.types import InstinctInput, Pose, SummonMission
+from sim.lap import LapTracker
 from sim.scene_loader import parse_scene
 from sim.trackgen import generate_track_doc
 from sim.world import SimWorld
@@ -105,6 +106,7 @@ async def run_episode(
     logger: InstinctDemoLogger | None,
     max_episode_sec: float,
     demo_hz: float = 10.0,
+    lap_tracker: LapTracker | None = None,
 ) -> dict[str, Any]:
     """One episode; returns outcome metrics. Buffers on-policy rows if logger given."""
     dt = 1.0 / float(config.get("runtime", {}).get("control_hz", 30))
@@ -142,6 +144,14 @@ async def run_episode(
     samples = 0
     while sim_t < max_episode_sec:
         pose = embodiment.read_pose()
+        if lap_tracker is not None:
+            # Track episodes end on a real lap, with the same rolling goal as the benchmark
+            if lap_tracker.update(pose.x, pose.y, sim_t):
+                arrived = True
+                break
+            if lap_tracker.carrot_m > 0.0:
+                gx, gy, gth = lap_tracker.carrot(lap_tracker.carrot_m)
+                mission.goal = Pose(x=gx, y=gy, theta=gth)
         obs = embodiment.build_observation(sim_t)
         if last_instinct is None or sim_t >= next_instinct_t:
             last_instinct = await instinct.infer(
@@ -161,7 +171,7 @@ async def run_episode(
         last_pose = world.pose
         if world.collided:
             collided = True
-        if math.hypot(goal.x - pose.x, goal.y - pose.y) <= mission.arrive_radius:
+        if lap_tracker is None and math.hypot(goal.x - pose.x, goal.y - pose.y) <= mission.arrive_radius:
             arrived = True
         if (
             logger is not None
@@ -182,7 +192,7 @@ async def run_episode(
                 image=None,
                 episode=0,
                 teacher="instinct",
-                summon_goal=goal,
+                summon_goal=mission.goal,
                 ranges={
                     "ahead": obs.obstacle_range_ahead,
                     "left": obs.obstacle_range_left,
@@ -202,6 +212,7 @@ async def run_episode(
         "duration_sec": sim_t,
         "path_len_m": path_len,
         "samples": samples,
+        "progress": lap_tracker.progress if lap_tracker is not None else None,
     }
 
 
@@ -244,14 +255,17 @@ async def collect(
     results = []
     try:
         for name, job in jobs:
+            tracker = None
             if job[0] == "track":
                 world, lanes, spawn, goal = _world_from_track(job[1], job[2], config)
+                tracker = LapTracker.from_dict(generate_track_doc(job[1], job[2])["lap"])
             else:
                 world, lanes, spawn, goal = _world_from_wild(job[1], config)
             r = await run_episode(
                 config, world, lanes, goal,
                 instinct=instinct, logger=logger,
                 max_episode_sec=max_episode_sec, demo_hz=demo_hz,
+                lap_tracker=tracker,
             )
             r["job"] = name
             results.append(r)

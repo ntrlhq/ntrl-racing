@@ -63,18 +63,32 @@ def get_champion() -> dict:
     return {"model": DEFAULT_MODEL, "pt": DEFAULT_PT, "metrics": None, "round": 0}
 
 
+def _rank_key(m: dict) -> tuple:
+    """More laps, fewer collisions, more progress on unfinished tracks, faster laps.
+
+    mean_lap is None when nothing finished; progress then separates the runs.
+    Older leaderboard entries without a progress field rank as 0.
+    """
+    mean_lap = m.get("mean_lap")
+    return (
+        m["finished"],
+        -m["collisions"],
+        m.get("mean_progress") or 0.0,
+        -(mean_lap if mean_lap is not None else float("inf")),
+    )
+
+
 def metrics_better(a: dict, b: dict | None) -> bool:
-    """Lexicographic: more finishes, fewer collisions, lower mean lap."""
+    """Lexicographic on _rank_key (strictly better)."""
     if b is None:
         return True
-    ka = (a["finished"], -a["collisions"], -a["mean_lap"])
-    kb = (b["finished"], -b["collisions"], -b["mean_lap"])
-    return ka > kb
+    return _rank_key(a) > _rank_key(b)
 
 
 async def eval_model(model: str, benchmark_path: Path, tracks: int, duration: float) -> dict:
     all_tracks = load_benchmark(benchmark_path)[:tracks]
     laps: list[float] = []
+    progresses: list[float] = []
     collisions = 0
     min_clear = float("inf")
     per_track: dict[str, Any] = {}
@@ -82,21 +96,25 @@ async def eval_model(model: str, benchmark_path: Path, tracks: int, duration: fl
         scenario = generate_track_scenario(t["seed"], t["kind"], duration_sec=duration)
         scenario["instinct"] = {"provider": "learned", "model": str(model)}
         r = await _run_scenario_dict(scenario)
-        finished = r["arrive_t"] is not None and not r["collided"]
+        finished = r["lap_t"] is not None and not r["collided"]
         if finished:
-            laps.append(r["arrive_t"])
+            laps.append(r["lap_t"])
         if r["collided"]:
             collisions += 1
         min_clear = min(min_clear, r["min_dist"])
+        progresses.append(float(r["progress"] or 0.0))
         per_track[t["name"]] = {
-            "lap": r["arrive_t"] if finished else None,
+            "lap": r["lap_t"] if finished else None,
             "collided": r["collided"],
+            "progress": round(float(r["progress"] or 0.0), 3),
+            "off_track_sec": round(float(r["off_track_sec"] or 0.0), 2),
         }
     return {
         "tracks": len(all_tracks),
         "finished": len(laps),
         "collisions": collisions,
         "mean_lap": (sum(laps) / len(laps)) if laps else None,
+        "mean_progress": round(sum(progresses) / len(progresses), 4) if progresses else 0.0,
         "min_clear": None if min_clear == float("inf") else min_clear,
         "per_track": per_track,
     }
@@ -198,6 +216,7 @@ def _suggest(metrics: dict, collect: dict, args: argparse.Namespace) -> dict:
     dnf = [n for n, v in metrics["per_track"].items() if v["lap"] is None and not v["collided"]]
     if dnf:
         s["dnf_tracks"] = dnf
+        s["slow_or_lost"] = {n: metrics["per_track"][n].get("progress") for n in dnf}
     if metrics["finished"] == metrics["tracks"] and metrics["collisions"] == 0:
         s["next"] = "raise epochs or lower lr to chase faster laps; try teacher=champion fine-tune"
     return s
@@ -210,14 +229,15 @@ def show_report(as_json: bool) -> None:
         print(json.dumps({"champion": champ, "leaderboard": leaderboard}, indent=2))
         return
     print(f"champion: {champ['model']} (round {champ.get('round', 0)})")
-    print(f"{'round':>5} {'model':<28} {'laps':>6} {'crash':>6} {'mean_lap':>9}  params")
+    print(f"{'round':>5} {'model':<28} {'laps':>6} {'crash':>6} {'prog':>5} {'mean_lap':>9}  params")
     for e in leaderboard:
         m = e["metrics"]
         lap = f"{m['mean_lap']:.1f}s" if m["mean_lap"] is not None else "-"
+        prog = f"{100 * (m.get('mean_progress') or 0.0):.0f}%"
         print(
             f"{e['round']:>5} {Path(e['model']).name:<28} "
             f"{m['finished']:>3}/{m['tracks']:<2} {m['collisions']:>6} "
-            f"{lap:>9}  "
+            f"{prog:>5} {lap:>9}  "
             f"epochs={e['params']['epochs']} lr={e['params']['lr']} eps={e['params']['episodes']}"
         )
 

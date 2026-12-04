@@ -65,7 +65,7 @@ python scripts/eval_checkpoints.py --checkpoint models/racing_v1.onnx
 python scripts/eval_checkpoints.py --provider placeholder  # rules baseline
 
 # Racing benchmark: seeded circuits (oval/kidney/figure8/slalom) from benchmarks/tracks.yaml
-# Scores every checkpoint over all tracks: finished count, collisions, mean lap time
+# Scores every checkpoint over all tracks: laps finished, collisions, mean progress, mean lap time
 python scripts/eval_checkpoints.py --benchmark benchmarks/tracks.yaml --all
 
 # Or a single scenario run (CI gate)
@@ -74,12 +74,24 @@ canopy test --headless --scenario sim/scenarios/stop_before_obstacle.yaml
 
 ## Benchmark tracks
 
-`sim/trackgen.py` generates closed circuits deterministically per `(kind, seed)`:
-cone gates on the centerline (soft), barrier curbs at the edges (hard), road
-segments so lane-following has a lane graph. `benchmarks/tracks.yaml` pins 8
-tracks (2 per kind). A run finishes when the rover crosses the start/finish
-line (`arrive_within` assert); that time is the lap. Add tracks by appending
-to the manifest — seeds keep them reproducible.
+`sim/trackgen.py` generates closed circuits deterministically per `(kind, seed)`
+(string-seeded, so identical across processes): gate cones flank the racing
+line (soft), barrier curbs sit at the edges (hard), and road segments give
+lane-following a lane graph. `benchmarks/tracks.yaml` pins 8 tracks (2 per
+kind). Add tracks by appending to the manifest.
+
+**A lap is a real lap.** The rover spawns a few metres behind the start/finish
+line; `sim/lap.py` measures forward progress along the centerline and the lap
+completes only after the full loop is driven and the line is crossed again.
+Lap time runs from the first line crossing. Runs that don't finish are scored
+by progress (fraction of the loop covered), so "got halfway" beats "never moved".
+Reversing lowers progress. The scorer also records the furthest lateral
+deviation and time spent beyond the track half width (`off_track_sec`).
+`benchmarks/tracks.yaml` seeds are public practice tracks; keep a separate
+held-out set for ranking entrants.
+
+The Instinct is given a rolling `Summon` goal 6 m ahead along the centerline
+(`lap.carrot_m`) as a route hint. `InstinctOutput` is unchanged.
 
 ## Checkpoint lab (agent training loop)
 
@@ -103,8 +115,8 @@ which tracks DNF'd) so an agent — or you — can pick the next round's knobs.
 Collection is fully headless (`canopy/train/headless_collect.py`): the state
 vector carries odometry + lidar ranges, so checkpoints train without a camera.
 Run rounds in a loop (or from separate agent sessions) and watch `report` —
-promotion is lexicographic: more laps finished, fewer collisions, lower mean
-lap time.
+promotion is lexicographic: more laps finished, fewer collisions, more
+progress on unfinished tracks, lower mean lap time.
 
 Point `configs/rc_rover.yaml` at a checkpoint with `instinct.model`.
 
