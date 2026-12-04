@@ -25,9 +25,10 @@ _log = logging.getLogger(__name__)
 DRIVE_LABELS = ("stop", "crawl", "maintain", "accelerate")
 IMG_H, IMG_W = 64, 64
 N_DOTS = 10
-# State vector: vx, omega, hard ranges (ahead/left/right), soft range ahead —
-# normalized. Lets checkpoints train headless (no camera) on lidar + odometry.
-STATE_DIM = 7
+# State vector: vx, omega, hard ranges (ahead/left/right), soft ranges
+# (ahead/left/right), and ego-frame goal (fwd/left) — normalized. Lets
+# checkpoints train headless (no camera) on lidar + odometry + route carrot.
+STATE_DIM = 10
 DOT_DIM = 2  # x, y per dot
 RANGE_NORM_M = 20.0
 HARD_NOTICE_M = 4.0
@@ -123,10 +124,18 @@ def _norm_range(r: float | None) -> float:
     return max(0.0, min(RANGE_NORM_M, float(r))) / RANGE_NORM_M
 
 
-def state_features(obs: Observation) -> list[float]:
-    """Normalized state vector: vx, omega, hard ahead/left/right, soft ahead."""
+def state_features(
+    obs: Observation,
+    pose: Pose | None = None,
+    goal: Pose | None = None,
+) -> list[float]:
+    """Normalized state vector: vx, omega, hard/soft ranges, ego-frame goal."""
     vx = float(obs.odometry.vx) if obs.odometry is not None else 0.0
     omega = float(obs.odometry.omega) if obs.odometry is not None else 0.0
+    if pose is not None and goal is not None:
+        gfwd, gleft = ego_goal(pose, goal)
+    else:
+        gfwd, gleft = GOAL_NORM_M, 0.0
     return [
         max(-2.0, min(2.0, vx / 4.0)),
         max(-2.0, min(2.0, omega / 2.0)),
@@ -134,7 +143,10 @@ def state_features(obs: Observation) -> list[float]:
         _norm_range(obs.obstacle_range_left),
         _norm_range(obs.obstacle_range_right),
         _norm_range(obs.soft_range_ahead),
-        0.0,  # reserved
+        _norm_range(obs.soft_range_left),
+        _norm_range(obs.soft_range_right),
+        gfwd / GOAL_NORM_M,
+        gleft / GOAL_NORM_M,
     ][:STATE_DIM]
 
 
@@ -378,7 +390,11 @@ class LearnedInstinct:
         """Synchronous model path — preprocess + ONNX + decode. Runs on a
         worker thread; touches only locals and read-only session state."""
         img = preprocess_image(input.observation.image)
-        feats = state_features(input.observation)
+        feats = state_features(
+            input.observation,
+            pose=input.pose,
+            goal=mission_goal(input.mission),
+        )
         # Checkpoints with a different state width get truncated / zero-padded
         feats = (feats + [0.0] * self._state_dim)[: self._state_dim]
         state = np.asarray([feats], dtype=np.float32)

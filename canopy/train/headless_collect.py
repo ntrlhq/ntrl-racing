@@ -13,14 +13,20 @@ import random
 from pathlib import Path
 from typing import Any
 
-from canopy.control.pure_pursuit import PurePursuitController
+from canopy.control.pure_pursuit import (
+    PurePursuitController,
+    SPACING_ACCEL_M,
+    SPACING_CRAWL_M,
+    SPACING_MAINTAIN_M,
+)
 from canopy.embodiment.sim import SimEmbodiment
 from canopy.instinct.factory import create_instinct
+from canopy.instinct.learned import ego_goal, mission_goal
 from canopy.log.demo import InstinctDemoLogger
 from canopy.runtime.config import load_yaml
 from canopy.safety.policy import SafetyPolicy
 from canopy.train.auto_eval import buffer_sample_from_instinct
-from canopy.types import InstinctInput, Pose, SummonMission
+from canopy.types import InstinctInput, InstinctOutput, PathDot, Pose, SummonMission
 from sim.lap import LapTracker
 from sim.scene_loader import parse_scene
 from sim.trackgen import generate_track_doc
@@ -103,12 +109,17 @@ async def run_episode(
     goal: Pose,
     *,
     instinct: Any,
+    expert: Any | None = None,
     logger: InstinctDemoLogger | None,
     max_episode_sec: float,
     demo_hz: float = 10.0,
     lap_tracker: LapTracker | None = None,
 ) -> dict[str, Any]:
-    """One episode; returns outcome metrics. Buffers on-policy rows if logger given."""
+    """One episode; returns outcome metrics. Buffers on-policy rows if logger given.
+
+    When ``expert`` is provided (DAgger mode), ``instinct`` drives the rover to
+    visit on-policy states while ``expert`` supplies the teacher labels.
+    """
     dt = 1.0 / float(config.get("runtime", {}).get("control_hz", 30))
     instinct_period = 1.0 / float(config.get("instinct", {}).get("rate_hz", 10))
     controller = PurePursuitController(
@@ -122,7 +133,13 @@ async def run_episode(
     safety = SafetyPolicy(config.get("safety", {}))
     embodiment = SimEmbodiment(world=world)
     await embodiment.init({"dt": dt})
+    if hasattr(instinct, "reset_episode"):
+        instinct.reset_episode()
     instinct.set_lanes(lanes)
+    if expert is not None:
+        if hasattr(expert, "reset_episode"):
+            expert.reset_episode()
+        expert.set_lanes(lanes)
     from canopy.types import EmbodimentLimits
 
     limits = EmbodimentLimits(
@@ -137,10 +154,11 @@ async def run_episode(
     next_instinct_t = 0.0
     next_demo_t = 0.0
     last_instinct = None
+    last_input = None
     collided = False
     arrived = False
     path_len = 0.0
-    last_pose = world.pose
+    last_xy = (world.pose.x, world.pose.y)
     samples = 0
     while sim_t < max_episode_sec:
         pose = embodiment.read_pose()
@@ -154,54 +172,63 @@ async def run_episode(
                 mission.goal = Pose(x=gx, y=gy, theta=gth)
         obs = embodiment.build_observation(sim_t)
         if last_instinct is None or sim_t >= next_instinct_t:
-            last_instinct = await instinct.infer(
-                InstinctInput(
-                    observation=obs,
-                    pose=pose,
-                    mission=mission,
-                    embodiment_limits=limits,
-                    previous_output=last_instinct,
-                )
+            last_input = InstinctInput(
+                observation=obs,
+                pose=pose,
+                mission=mission,
+                embodiment_limits=limits,
+                previous_output=last_instinct,
             )
+            last_instinct = await instinct.infer(last_input)
             next_instinct_t = sim_t + instinct_period
         cmd = controller.track(pose, last_instinct)
         cmd = safety.filter(cmd)
         embodiment.apply(cmd)
-        path_len += math.hypot(pose.x - last_pose.x, pose.y - last_pose.y)
-        last_pose = world.pose
+        path_len += math.hypot(world.pose.x - last_xy[0], world.pose.y - last_xy[1])
+        last_xy = (world.pose.x, world.pose.y)
         if world.collided:
             collided = True
         if lap_tracker is None and math.hypot(goal.x - pose.x, goal.y - pose.y) <= mission.arrive_radius:
             arrived = True
-        if (
-            logger is not None
-            and last_instinct is not None
-            and sim_t >= next_demo_t
-            and str(last_instinct.drive) != "stop"
-        ):
-            vx, omega = world.velocity
-            row = buffer_sample_from_instinct(
-                t=sim_t,
-                pose=pose,
-                instinct_path=list(last_instinct.path),
-                instinct_drive=str(last_instinct.drive),
-                cmd_v=cmd.target_velocity,
-                cmd_k=cmd.target_curvature,
-                vx=vx,
-                omega=omega,
-                image=None,
-                episode=0,
-                teacher="instinct",
-                summon_goal=mission.goal,
-                ranges={
-                    "ahead": obs.obstacle_range_ahead,
-                    "left": obs.obstacle_range_left,
-                    "right": obs.obstacle_range_right,
-                    "soft_ahead": obs.soft_range_ahead,
-                },
-            )
-            logger.write_row(row)
-            samples += 1
+        if logger is not None and last_instinct is not None and sim_t >= next_demo_t:
+            if expert is not None:
+                label_out = await expert.infer(
+                    InstinctInput(
+                        observation=obs,
+                        pose=pose,
+                        mission=mission,
+                        embodiment_limits=limits,
+                        previous_output=None,
+                    )
+                )
+            else:
+                label_out = last_instinct
+            if str(label_out.drive) != "stop":
+                vx, omega = world.velocity
+                row = buffer_sample_from_instinct(
+                    t=sim_t,
+                    pose=pose,
+                    instinct_path=list(label_out.path),
+                    instinct_drive=str(label_out.drive),
+                    cmd_v=cmd.target_velocity,
+                    cmd_k=cmd.target_curvature,
+                    vx=vx,
+                    omega=omega,
+                    image=None,
+                    episode=0,
+                    teacher="expert" if expert is not None else "instinct",
+                    summon_goal=mission.goal,
+                    ranges={
+                        "ahead": obs.obstacle_range_ahead,
+                        "left": obs.obstacle_range_left,
+                        "right": obs.obstacle_range_right,
+                        "soft_ahead": obs.soft_range_ahead,
+                        "soft_left": obs.soft_range_left,
+                        "soft_right": obs.soft_range_right,
+                    },
+                )
+                logger.write_row(row)
+                samples += 1
             next_demo_t = sim_t + 1.0 / demo_hz
         if collided or arrived:
             break
@@ -216,6 +243,121 @@ async def run_episode(
     }
 
 
+def _perturb_track_spawn(world: SimWorld, doc: dict, rng: random.Random) -> None:
+    """Jitter spawn along the track centerline + lateral/heading offsets so extra
+    episodes cover off-centerline recovery states instead of duplicating episode 0."""
+    pts = doc["lap"]["centerline"]
+    n = len(pts)
+    if n < 3:
+        return
+    orig = Pose(world.pose.x, world.pose.y, world.pose.theta)
+    for _ in range(25):
+        i = rng.randrange(n)
+        ax, ay = float(pts[i][0]), float(pts[i][1])
+        bx, by = float(pts[(i + 1) % n][0]), float(pts[(i + 1) % n][1])
+        th = math.atan2(by - ay, bx - ax)
+        nx, ny = -math.sin(th), math.cos(th)
+        lat = rng.uniform(-1.8, 1.8)
+        dth = rng.uniform(-0.6, 0.6)
+        world.pose = Pose(x=ax + lat * nx, y=ay + lat * ny, theta=th + dth)
+        if world.distance_to_nearest_obstacle() > 0.6:
+            return
+    world.pose = orig
+
+
+class RacingTeacher:
+    """Stateless pure-pursuit + obstacle-avoidance racing expert for BC / DAgger.
+
+    Computes smooth, forward-only circular arcs from the same ego-frame carrot
+    and lidar ranges that LearnedInstinct observes, so every training sample is
+    physically feasible and learnable without privileged lane graphs.
+    """
+
+    wants_reverse = False
+    wants_uturn = False
+    on_wrong_way = False
+
+    async def init(self, config: dict) -> None:
+        return None
+
+    async def destroy(self) -> None:
+        return None
+
+    def set_lanes(self, lanes: list) -> None:
+        return None
+
+    def reset_episode(self) -> None:
+        return None
+
+    async def infer(self, inn: InstinctInput) -> InstinctOutput:
+        obs = inn.observation
+        gfwd, gleft = ego_goal(inn.pose, mission_goal(inn.mission))
+        min_r = max(float(inn.embodiment_limits.min_turn_radius), 0.5)
+        max_k = 1.0 / min_r
+        d2 = gfwd * gfwd + gleft * gleft
+        if gfwd > 0.3 and d2 > 1e-4:
+            k = 2.0 * gleft / d2
+        else:
+            k = max_k if gleft >= 0.0 else -max_k
+
+        ha = obs.obstacle_range_ahead if obs.obstacle_range_ahead is not None else 10.0
+        hl = obs.obstacle_range_left if obs.obstacle_range_left is not None else 10.0
+        hr = obs.obstacle_range_right if obs.obstacle_range_right is not None else 10.0
+        sa = obs.soft_range_ahead if obs.soft_range_ahead is not None else 10.0
+        sl = obs.soft_range_left if obs.soft_range_left is not None else 10.0
+        sr = obs.soft_range_right if obs.soft_range_right is not None else 10.0
+
+        # Gentle wall repulsion when close to edge barriers
+        if hl < 1.3 and hr > hl + 0.3:
+            k -= 0.25 * (1.3 - hl)
+        elif hr < 1.3 and hl > hr + 0.3:
+            k += 0.25 * (1.3 - hr)
+
+        # Forward obstacle avoidance
+        if ha < 3.5:
+            side = 1.0 if hl >= hr else -1.0
+            urg = (3.5 - ha) / 3.5
+            k = (1.0 - urg) * k + urg * side * max_k
+        elif sa < 2.8:
+            ls = min(sl, hl)
+            rs = min(sr, hr)
+            side = 1.0 if ls >= rs else -1.0
+            urg = 0.7 * (2.8 - sa) / 2.8
+            k = (1.0 - urg) * k + urg * side * (0.8 * max_k)
+
+        k = max(-max_k, min(max_k, k))
+
+        if ha < 1.5 or gfwd < 0.0:
+            drive, sp = "crawl", SPACING_CRAWL_M
+        elif abs(k) > 0.45 or ha < 3.0 or sa < 2.2 or gfwd < 2.0:
+            drive, sp = "maintain", 0.22
+        elif abs(k) > 0.24 or ha < 4.5 or sa < 3.0:
+            drive, sp = "maintain", SPACING_MAINTAIN_M
+        else:
+            t = max(0.0, min(1.0, (0.24 - abs(k)) / 0.14))
+            sp = SPACING_MAINTAIN_M + t * (SPACING_ACCEL_M - SPACING_MAINTAIN_M)
+            drive = "accelerate"
+
+        dots: list[PathDot] = []
+        for i in range(10):
+            s = sp * (i + 1)
+            if abs(k) < 1e-4:
+                x, y = s, 0.0
+            else:
+                th = max(-1.2, min(1.2, s * k))
+                r = 1.0 / k
+                x = r * math.sin(th)
+                y = r * (1.0 - math.cos(th))
+            dots.append(PathDot(x=x, y=y, t=0.1 * (i + 1)))
+        return InstinctOutput(path=dots, drive=drive, confidence=0.95, context="offroad")  # type: ignore[arg-type]
+
+
+def _make_brain(cfg: dict, provider: str | None) -> Any:
+    if provider == "racer":
+        return RacingTeacher()
+    return create_instinct(cfg)
+
+
 async def collect(
     config_path: str = "configs/racing.yaml",
     *,
@@ -227,6 +369,7 @@ async def collect(
     demo_hz: float = 10.0,
     provider: str | None = None,
     model: str | None = None,
+    expert_provider: str | None = None,
     seed: int = 0,
 ) -> dict[str, Any]:
     """Collect on-policy demos into a JSONL file. Returns aggregate metrics."""
@@ -237,16 +380,22 @@ async def collect(
     if model:
         instinct_cfg["provider"] = "learned"
         instinct_cfg["model"] = model
-    instinct = create_instinct(instinct_cfg)
+    instinct = _make_brain(instinct_cfg, None if model else provider)
     await instinct.init(instinct_cfg)
+
+    expert = None
+    if expert_provider:
+        expert_cfg = {**config.get("instinct", {}), "provider": expert_provider}
+        expert = _make_brain(expert_cfg, expert_provider)
+        await expert.init(expert_cfg)
 
     rng = random.Random(seed)
     jobs: list[tuple[str, Any]] = []
     for seed_t, kind in tracks or []:
-        for _ in range(episodes_per_track):
-            jobs.append((f"track_{kind}_{seed_t}", ("track", seed_t, kind)))
+        for ep_i in range(episodes_per_track):
+            jobs.append((f"track_{kind}_{seed_t}", ("track", seed_t, kind, ep_i)))
     for i in range(wilds):
-        jobs.append((f"wild_{i}", ("wild", rng.randrange(1, 2_147_483_646), None)))
+        jobs.append((f"wild_{i}", ("wild", rng.randrange(1, 2_147_483_646), None, 0)))
 
     out = Path(out_path)
     if not out.is_absolute():
@@ -257,13 +406,16 @@ async def collect(
         for name, job in jobs:
             tracker = None
             if job[0] == "track":
+                doc = generate_track_doc(job[1], job[2])
                 world, lanes, spawn, goal = _world_from_track(job[1], job[2], config)
-                tracker = LapTracker.from_dict(generate_track_doc(job[1], job[2])["lap"])
+                if job[3] > 0:
+                    _perturb_track_spawn(world, doc, rng)
+                tracker = LapTracker.from_dict(doc["lap"])
             else:
                 world, lanes, spawn, goal = _world_from_wild(job[1], config)
             r = await run_episode(
                 config, world, lanes, goal,
-                instinct=instinct, logger=logger,
+                instinct=instinct, expert=expert, logger=logger,
                 max_episode_sec=max_episode_sec, demo_hz=demo_hz,
                 lap_tracker=tracker,
             )
@@ -272,6 +424,8 @@ async def collect(
     finally:
         logger.close()
         await instinct.destroy()
+        if expert is not None:
+            await expert.destroy()
     return {
         "out": str(out),
         "samples": logger.samples,

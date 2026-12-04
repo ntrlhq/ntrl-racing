@@ -1,0 +1,318 @@
+[
+  {
+    "round": 2,
+    "model": "models/racing_r2.onnx",
+    "pt": "models/racing_r2.pt",
+    "params": {
+      "episodes": 4,
+      "wilds": 4,
+      "epochs": 40,
+      "batch": 32,
+      "lr": 0.001,
+      "episode_sec": 60.0,
+      "teacher": "racer",
+      "finetune": true
+    },
+    "data_samples": 6208,
+    "collect": {
+      "arrived": 35,
+      "collided": 1
+    },
+    "metrics": {
+      "tracks": 8,
+      "finished": 4,
+      "collisions": 0,
+      "mean_lap": 39.310000000001054,
+      "mean_progress": 0.5565,
+      "min_clear": 0.7520519624396511,
+      "per_track": {
+        "oval_a": {
+          "lap": null,
+          "collided": false,
+          "progress": 0.0,
+          "off_track_sec": 117.08
+        },
+        "oval_b": {
+          "lap": 24.199999999999548,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_a": {
+          "lap": null,
+          "collided": false,
+          "progress": 0.047,
+          "off_track_sec": 113.82
+        },
+        "kidney_b": {
+          "lap": 37.30000000000037,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 31.6
+        },
+        "figure8_a": {
+          "lap": null,
+          "collided": false,
+          "progress": 0.294,
+          "off_track_sec": 99.48
+        },
+        "figure8_b": {
+          "lap": null,
+          "collided": false,
+          "progress": 0.111,
+          "off_track_sec": 105.1
+        },
+        "slalom_a": {
+          "lap": 48.30000000000222,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 18.9
+        },
+        "slalom_b": {
+          "lap": 47.44000000000207,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 18.74
+        }
+      }
+    },
+    "ts": "2026-12-04T21:54:28Z"
+  },
+  {
+    "round": 3,
+    "model": "models/racing_r3.onnx",
+    "pt": "models/racing_r3.pt",
+    "params": {
+      "episodes": 3,
+      "wilds": 3,
+      "epochs": 60,
+      "batch": 32,
+      "lr": 0.001,
+      "episode_sec": 60.0,
+      "teacher": "champion",
+      "finetune": true
+    },
+    "data_samples": 11259,
+    "collect": {
+      "arrived": 16,
+      "collided": 0
+    },
+    "metrics": {
+      "tracks": 8,
+      "finished": 7,
+      "collisions": 1,
+      "mean_lap": 28.617142857142778,
+      "mean_progress": 0.9768,
+      "min_clear": 0.15171864541094393,
+      "per_track": {
+        "oval_a": {
+          "lap": 28.039999999999637,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 22.02
+        },
+        "oval_b": {
+          "lap": 20.619999999999624,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_a": {
+          "lap": 20.659999999999627,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_b": {
+          "lap": 25.679999999999524,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 9.36
+        },
+        "figure8_a": {
+          "lap": 34.10000000000061,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 19.74
+        },
+        "figure8_b": {
+          "lap": null,
+          "collided": true,
+          "progress": 0.814,
+          "off_track_sec": 11.72
+        },
+        "slalom_a": {
+          "lap": 36.240000000000315,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 5.3
+        },
+        "slalom_b": {
+          "lap": 34.98000000000011,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 5.18
+        }
+      }
+    },
+    "ts": "2026-12-04T22:03:32Z"
+  },
+  {
+    "round": 4,
+    "model": "models/racing_r4.onnx",
+    "pt": "models/racing_r4.pt",
+    "params": {
+      "episodes": 3,
+      "wilds": 3,
+      "epochs": 80,
+      "batch": 128,
+      "lr": 0.001,
+      "episode_sec": 60.0,
+      "teacher": "champion",
+      "finetune": true
+    },
+    "data_samples": 5828,
+    "collect": {
+      "arrived": 25,
+      "collided": 2
+    },
+    "metrics": {
+      "tracks": 8,
+      "finished": 8,
+      "collisions": 0,
+      "mean_lap": 26.177499999999803,
+      "mean_progress": 1.0,
+      "min_clear": 0.7494943859078886,
+      "per_track": {
+        "oval_a": {
+          "lap": 22.639999999999517,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 18.88
+        },
+        "oval_b": {
+          "lap": 20.75999999999962,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_a": {
+          "lap": 19.31999999999966,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_b": {
+          "lap": 17.259999999999703,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "figure8_a": {
+          "lap": 32.220000000000304,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 22.44
+        },
+        "figure8_b": {
+          "lap": 27.19999999999942,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 17.5
+        },
+        "slalom_a": {
+          "lap": 38.20000000000059,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 7.8
+        },
+        "slalom_b": {
+          "lap": 31.819999999999602,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 3.86
+        }
+      }
+    },
+    "ts": "2026-12-04T22:09:09Z"
+  },
+  {
+    "round": 5,
+    "model": "models/racing_r5.onnx",
+    "pt": "models/racing_r5.pt",
+    "params": {
+      "episodes": 3,
+      "wilds": 2,
+      "epochs": 80,
+      "batch": 128,
+      "lr": 0.0005,
+      "episode_sec": 60.0,
+      "teacher": "champion",
+      "finetune": true
+    },
+    "data_samples": 5152,
+    "collect": {
+      "arrived": 26,
+      "collided": 0
+    },
+    "metrics": {
+      "tracks": 8,
+      "finished": 8,
+      "collisions": 0,
+      "mean_lap": 24.74249999999968,
+      "mean_progress": 1.0,
+      "min_clear": 0.743464176274881,
+      "per_track": {
+        "oval_a": {
+          "lap": 22.53999999999952,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 18.82
+        },
+        "oval_b": {
+          "lap": 20.819999999999624,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_a": {
+          "lap": 18.959999999999663,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "kidney_b": {
+          "lap": 16.99999999999971,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 0.0
+        },
+        "figure8_a": {
+          "lap": 30.40000000000003,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 18.9
+        },
+        "figure8_b": {
+          "lap": 23.4799999999995,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 10.14
+        },
+        "slalom_a": {
+          "lap": 33.37999999999986,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 4.1
+        },
+        "slalom_b": {
+          "lap": 31.35999999999955,
+          "collided": false,
+          "progress": 1.0,
+          "off_track_sec": 4.72
+        }
+      }
+    },
+    "ts": "2026-12-04T22:15:18Z"
+  }
+]

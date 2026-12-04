@@ -20,16 +20,23 @@ class InstinctNet(nn.Module):
             nn.ReLU(inplace=True),
             nn.AdaptiveAvgPool2d((4, 4)),
         )
+        self.state_mlp = nn.Sequential(
+            nn.Linear(STATE_DIM, 64),
+            nn.ReLU(inplace=True),
+            nn.Linear(64, 64),
+            nn.ReLU(inplace=True),
+        )
         self.head = nn.Sequential(
-            nn.Linear(64 * 4 * 4 + STATE_DIM, 128),
+            nn.Linear(64 * 4 * 4 + 64, 128),
             nn.ReLU(inplace=True),
             nn.Linear(128, N_DOTS * DOT_DIM + len(DRIVE_LABELS)),
         )
 
     def forward(self, image: torch.Tensor, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        # image: B,3,H,W  state: B,STATE_DIM (vx, omega, ranges…); image may be zeros (headless training)
+        # image: B,3,H,W  state: B,STATE_DIM (vx, omega, ranges, goal); image may be zeros (headless training)
         feat = self.cnn(image).flatten(1)
-        x = torch.cat([feat, state], dim=1)
+        sfeat = self.state_mlp(state)
+        x = torch.cat([feat, sfeat], dim=1)
         out = self.head(x)
         path = out[:, : N_DOTS * DOT_DIM]
         drive = out[:, N_DOTS * DOT_DIM :]
@@ -37,7 +44,7 @@ class InstinctNet(nn.Module):
 
 
 def export_onnx(model: InstinctNet, path: str) -> None:
-    model.eval()
+    model = model.to("cpu").eval()
     dummy_img = torch.zeros(1, 3, IMG_H, IMG_W)
     dummy_state = torch.zeros(1, STATE_DIM)
     torch.onnx.export(

@@ -26,14 +26,17 @@ if str(ROOT) not in sys.path:
 from canopy.instinct.learned import (
     DOT_DIM,
     DRIVE_LABELS,
+    GOAL_NORM_M,
     IMG_H,
     IMG_W,
     N_DOTS,
     RANGE_NORM_M,
     STATE_DIM,
+    ego_goal,
     preprocess_image,
 )
 from canopy.instinct.net import InstinctNet, export_onnx
+from canopy.types import Pose
 
 
 def _load_rows(patterns: list[str]) -> tuple[list[dict], int]:
@@ -86,6 +89,29 @@ def row_to_tensors(row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, int] 
     ranges = row.get("ranges") or {}
     vx = float(odom.get("vx", 0.0))
     omega = float(odom.get("omega", 0.0))
+    pose_d = row.get("pose") or {}
+    goal_d = row.get("summon_goal")
+    if (
+        isinstance(goal_d, dict)
+        and "x" in goal_d
+        and "y" in goal_d
+        and isinstance(pose_d, dict)
+        and "x" in pose_d
+        and "y" in pose_d
+    ):
+        pose = Pose(
+            x=float(pose_d["x"]),
+            y=float(pose_d["y"]),
+            theta=float(pose_d.get("theta", 0.0)),
+        )
+        goal = Pose(
+            x=float(goal_d["x"]),
+            y=float(goal_d["y"]),
+            theta=float(goal_d.get("theta", 0.0)),
+        )
+        gfwd, gleft = ego_goal(pose, goal)
+    else:
+        gfwd, gleft = GOAL_NORM_M, 0.0
     state = np.asarray(
         [[
             max(-2.0, min(2.0, vx / 4.0)),
@@ -94,7 +120,10 @@ def row_to_tensors(row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, int] 
             _norm_range(ranges.get("left")),
             _norm_range(ranges.get("right")),
             _norm_range(ranges.get("soft_ahead")),
-            0.0,
+            _norm_range(ranges.get("soft_left")),
+            _norm_range(ranges.get("soft_right")),
+            gfwd / GOAL_NORM_M,
+            gleft / GOAL_NORM_M,
         ]],
         dtype=np.float32,
     )
@@ -156,9 +185,9 @@ def train(
         if item[3] == DRIVE_LABELS.index("stop"):
             skipped_stop += 1
             continue
-        # Drop reverse teacher paths — v0 learned reverse latches into buildings
+        # Drop reverse teacher paths and extreme off-track outliers
         path_xyz = item[2].reshape(N_DOTS, DOT_DIM)
-        if float(path_xyz[:, 0].mean()) < 0.0:
+        if float(path_xyz[:, 0].mean()) < 0.0 or float(np.abs(path_xyz).max()) > 6.0:
             skipped_reverse += 1
             continue
         samples.append(item)
@@ -182,7 +211,12 @@ def train(
     train_loader = DataLoader(subset(train_idx), batch_size=batch, shuffle=True)
     val_loader = DataLoader(subset(val_idx), batch_size=batch)
 
-    device = torch.device("cpu")
+    if torch.cuda.is_available():
+        device = torch.device("cuda")
+    elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
+        device = torch.device("mps")
+    else:
+        device = torch.device("cpu")
     model = InstinctNet().to(device)
     if init:
         init_path = Path(init)
@@ -203,6 +237,9 @@ def train(
             note = f" (partial: re-init {skipped})" if skipped else ""
             print(f"fine-tuning from {init_path}{note}")
     opt = torch.optim.Adam(model.parameters(), lr=lr)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(
+        opt, T_max=max(1, epochs), eta_min=lr * 0.05
+    )
 
     # Class weights from remaining labels (stop already dropped)
     counts = torch.bincount(drives, minlength=len(DRIVE_LABELS)).float().clamp(min=1.0)
@@ -223,8 +260,32 @@ def train(
         tr_loss = 0.0
         for img, st, yp, yd in train_loader:
             img, st, yp, yd = img.to(device), st.to(device), yp.to(device), yd.to(device)
-            pred_p, pred_d = model(img, st)
-            loss = F.mse_loss(pred_p, yp) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
+            st_aug = st.clone()
+            yp_aug = yp.clone()
+            img_aug = img
+            # Exact left-right mirror augmentation (eliminates turn-direction bias)
+            if st_aug.size(1) >= 10:
+                flip = torch.rand(st_aug.size(0), device=device) < 0.5
+                if flip.any():
+                    img_aug = img.clone()
+                    img_aug[flip] = torch.flip(img_aug[flip], dims=[-1])
+                    st_aug[flip, 1] = -st_aug[flip, 1]  # omega
+                    hl, hr = st_aug[flip, 3].clone(), st_aug[flip, 4].clone()
+                    st_aug[flip, 3], st_aug[flip, 4] = hr, hl
+                    sl, sr = st_aug[flip, 6].clone(), st_aug[flip, 7].clone()
+                    st_aug[flip, 6], st_aug[flip, 7] = sr, sl
+                    st_aug[flip, 9] = -st_aug[flip, 9]  # goal_left
+                    yp_aug[flip, 1::2] = -yp_aug[flip, 1::2]
+            # Break BC inertia / causal confusion: prevent copying previous
+            # (vx, omega) directly into speed & curvature instead of reading ranges + goal
+            if st_aug.size(1) >= 2:
+                rand_odom = torch.rand(st_aug.size(0), device=device) < 0.8
+                if rand_odom.any():
+                    n_r = int(rand_odom.sum())
+                    st_aug[rand_odom, 0] = torch.empty(n_r, device=device).uniform_(0.0, 1.8)
+                    st_aug[rand_odom, 1] = torch.empty(n_r, device=device).uniform_(-1.5, 1.5)
+            pred_p, pred_d = model(img_aug, st_aug)
+            loss = F.mse_loss(pred_p, yp_aug) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -240,6 +301,7 @@ def train(
                 loss = F.mse_loss(pred_p, yp) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
                 va_loss += float(loss.item()) * img.size(0)
         va_loss /= max(len(val_idx), 1)
+        sched.step()
         if va_loss < best_val:
             best_val = va_loss
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
@@ -248,6 +310,7 @@ def train(
 
     if best_state is not None:
         model.load_state_dict(best_state)
+    model = model.to("cpu")
 
     out_path = Path(out)
     if not out_path.is_absolute():

@@ -130,7 +130,8 @@ async def run_round(args: argparse.Namespace) -> dict:
     rnd = args.round if args.round is not None else (leaderboard[-1]["round"] + 1 if leaderboard else 1)
     champ = get_champion()
 
-    # 1. collect on-policy demos with the champion
+    # 1. collect on-policy demos with the champion (DAgger: champion drives,
+    # racing expert labels recovery actions) or bootstrap with placeholder/racer
     data_path = f"logs/lab/round{rnd}_tracks.jsonl"
     col = await collect(
         args.config,
@@ -142,12 +143,23 @@ async def run_round(args: argparse.Namespace) -> dict:
         demo_hz=args.demo_hz,
         model=champ["model"] if args.teacher == "champion" else None,
         provider=None if args.teacher == "champion" else args.teacher,
+        expert_provider="racer" if args.teacher == "champion" else None,
         seed=args.seed + rnd,
     )
 
-    # 2. fine-tune
+    # 2. fine-tune (DAgger aggregation: include prior rounds from this leaderboard)
     out_model = ROOT / "models" / f"racing_r{rnd}.onnx"
-    data_globs = [str(ROOT / data_path), str(ROOT / "logs" / "instinct_demo_*.jsonl"), str(ROOT / "logs" / "instinct_auto_*.jsonl")]
+    prior_paths = [
+        str(ROOT / f"logs/lab/round{e['round']}_tracks.jsonl")
+        for e in leaderboard
+        if (ROOT / f"logs/lab/round{e['round']}_tracks.jsonl").is_file()
+    ]
+    data_globs = [
+        *prior_paths,
+        str(ROOT / data_path),
+        str(ROOT / "logs" / "instinct_demo_*.jsonl"),
+        str(ROOT / "logs" / "instinct_auto_*.jsonl"),
+    ]
     ok = train(
         data_globs,
         str(out_model),
@@ -259,7 +271,7 @@ def main() -> int:
     r.add_argument("--batch", type=int, default=32)
     r.add_argument("--lr", type=float, default=5e-4)
     r.add_argument("--seed", type=int, default=0)
-    r.add_argument("--teacher", default="champion", choices=["champion", "placeholder"], help="which brain generates the demos")
+    r.add_argument("--teacher", default="champion", choices=["champion", "placeholder", "racer"], help="which brain generates the demos")
     r.add_argument("--finetune", action="store_true", default=True)
     r.add_argument("--no-finetune", dest="finetune", action="store_false")
     r.add_argument("--quiet", action="store_true")
