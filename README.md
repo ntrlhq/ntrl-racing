@@ -59,7 +59,12 @@ python scripts/train_instinct.py \
   --data logs/instinct_demo_*.jsonl \
   --out models/racing_v1.onnx
 
-# 3. Evaluate checkpoints headless on scenarios / generated tracks
+# 3. Evaluate checkpoints headless — race loop by default, table per checkpoint
+python scripts/eval_checkpoints.py --all                 # every models/*.onnx
+python scripts/eval_checkpoints.py --checkpoint models/racing_v1.onnx
+python scripts/eval_checkpoints.py --provider placeholder  # rules baseline
+
+# Or a single scenario run (CI gate)
 canopy test --headless --scenario sim/scenarios/stop_before_obstacle.yaml
 ```
 

@@ -3,6 +3,7 @@
 | File | Role |
 |------|------|
 | `instinct_v0.onnx` | First heartbeat — BC from pilot demos (tiny CNN) |
+| `racing_*.onnx` | Racing checkpoints — name new ones `racing_<tag>.onnx`; `scripts/eval_checkpoints.py --all` scores them all on `sim/scenarios/race_loop.yaml` |
 
 Train / retrain Instinct:
 

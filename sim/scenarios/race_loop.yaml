@@ -1,0 +1,45 @@
+name: race_loop
+# Oval cone-gated loop, two hard trees inside. Follow the loop once.
+world:
+  size: [44, 44]
+  obstacles:
+    # Soft cone gates around an oval centered (22, 22), radii (15, 10)
+    - { type: circle, center: [37.0, 22.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [35.0, 29.1], radius: 0.25, kind: cone }
+    - { type: circle, center: [29.1, 35.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [22.0, 37.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [14.9, 35.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [9.0, 29.1], radius: 0.25, kind: cone }
+    - { type: circle, center: [7.0, 22.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [9.0, 14.9], radius: 0.25, kind: cone }
+    - { type: circle, center: [14.9, 9.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [22.0, 7.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [29.1, 9.0], radius: 0.25, kind: cone }
+    - { type: circle, center: [35.0, 14.9], radius: 0.25, kind: cone }
+    # Hard obstacles inside the infield
+    - { type: circle, center: [22.0, 22.0], radius: 0.7, kind: tree }
+    - { type: circle, center: [26.0, 18.0], radius: 0.7, kind: tree }
+agent:
+  spawn: { x: 37.0, y: 22.0, theta: 3.14159 }
+  embodiment: configs/racing.yaml
+instinct:
+  provider: learned
+  model: models/instinct_v0.onnx
+mission:
+  type: follow_path
+  waypoints:
+    - { x: 35.0, y: 29.1 }
+    - { x: 29.1, y: 35.0 }
+    - { x: 22.0, y: 37.0 }
+    - { x: 14.9, y: 35.0 }
+    - { x: 9.0, y: 29.1 }
+    - { x: 7.0, y: 22.0 }
+    - { x: 9.0, y: 14.9 }
+    - { x: 14.9, y: 9.0 }
+    - { x: 22.0, y: 7.0 }
+    - { x: 29.1, y: 9.0 }
+    - { x: 35.0, y: 14.9 }
+    - { x: 37.0, y: 22.0 }
+duration_sec: 60
+assert:
+  - type: no_collision
