@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+logs/
+.canopy_estop
+*.jsonl
+.DS_Store
+node_modules/
+models/yolov8n.onnx
+models/depth_anything_v2_vits/

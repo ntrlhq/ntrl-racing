@@ -1,0 +1,134 @@
+# NTRL Racing
+
+**Instinct builds the brain; the harness makes ground robots actually autonomous.**
+
+NTRL Racing is a UGV-only fork of Canopy: an autonomy **harness** for ground
+vehicles — sensors in → run Instinct → track path dots → drive actuators → log.
+Same loop in sim now; real hardware is a later phase and is not started.
+
+Instinct is the autonomous **brain**: 5–15 path dots in ego-frame meters plus a
+drive intent. `LearnedInstinct` (an ONNX checkpoint under `models/`) is the
+current provider. Do not change `InstinctOutput` without docs and tests.
+
+## Architecture
+
+```
+┌─────────────────────────────────────────────────────────┐
+│  HARNESS                                                │
+│                                                         │
+│  Sensors ──▶ observe()                                  │
+│       │                                                 │
+│       ▼                                                 │
+│  Perception.process(obs) ──▶ WorldModel                 │
+│       │                                                 │
+│       ▼                                                 │
+│  InstinctProvider.infer(InstinctInput) ──▶ InstinctOutput│
+│       │                      (5–15 dots + drive intent)  │
+│       ▼                                                 │
+│  Controller.track(dots) ──▶ ActuatorCommand               │
+│       │                                                 │
+│       ▼                                                 │
+│  Safety.filter(cmd) ──▶ embodiment.apply(cmd)            │
+│       │                                                 │
+│       └──▶ log.record()                                 │
+└─────────────────────────────────────────────────────────┘
+         ▲                              │
+         │                              ▼
+    Sim adapter                   Real hardware (later)
+```
+
+**Principles**
+
+- Same package for sim and real — only `EmbodimentPort` changes.
+- Instinct owns driving. HUD Stop and the `estop` flag are the only kills. No confidence / watchdog / bumper veto.
+- Perception (forward lidar, optional heuristic) still fills ranges; Instinct does not have to use them.
+- UGVs only: differential-drive ground kinematics, 2D planar worlds.
+
+## Racing instinct checkpoints
+
+The point of this fork: train and compare learned Instinct checkpoints for
+UGV racing / general off-road driving.
+
+```bash
+# 1. Collect pilot demos (Pilot mode in the ego sim, or auto-train on generated maps)
+canopy test                       # drive around → logs/instinct_demo_*.jsonl
+
+# 2. Train a checkpoint
+pip install -e ".[train]"
+python scripts/train_instinct.py \
+  --data logs/instinct_demo_*.jsonl \
+  --out models/racing_v1.onnx
+
+# 3. Evaluate checkpoints headless on scenarios / generated tracks
+canopy test --headless --scenario sim/scenarios/stop_before_obstacle.yaml
+```
+
+Point `configs/rc_rover.yaml` at a checkpoint with `instinct.model`.
+
+## Collect Instinct demos
+
+Pilot teleops; the harness writes labeled samples for behavior cloning:
+
+```bash
+# instinct_demo: true in configs/rc_rover.yaml (default on)
+canopy test
+# Pilot mode → drive around → samples append to logs/instinct_demo_*.jsonl
+```
+
+Each line: ego JPEG (base64), pose/odom, teleop, `teacher_path` (10 ego dots), `teacher_drive`.
+
+## Perception
+
+Ego camera → Instinct RGB. Forward lidar → hard/soft ranges. No YOLO.
+
+| Provider | When |
+|----------|------|
+| `stub` | Default — lidar stamps ranges; camera is Instinct-only |
+| `heuristic` | Optional RGB blob ranges (cones / blobs) fused with lidar |
+| `auto` | Same as `stub` |
+
+## Install
+
+```bash
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+```
+
+## CLI
+
+```bash
+# Bridge for the ego sim — Instinct drives a random generated wilds map
+canopy test
+
+# Headless scenario (CI)
+canopy test --headless --scenario sim/scenarios/stop_before_obstacle.yaml
+
+# Interactive print loop (no UI)
+canopy run --config configs/rc_rover.yaml --sim
+
+# Software estop flag file
+canopy estop --on
+canopy estop --off
+```
+
+Hardware (`canopy run` without `--sim`) is not wired yet. It exits until that phase.
+
+### Ego sim
+
+The sim UI lives in [Canopy Command](https://github.com/ntrlhq/canopy-command) mock mode: its `/ego.html` is the Vite + Three.js viewer for generated wilds. It renders the ego camera and streams `ego_frame` JPEGs over the bridge WebSocket for `LearnedInstinct` and demo collection. Run `npm run dev` in canopy-command, then `canopy test` here and open the ego sim URL it prints. The bridge serves no UI: it only answers requests whose `Host` is a loopback name or the `--host` it binds, and `/ws` requires the per-launch token in the printed URL. When serving the bridge to a browser on another host, set `CANOPY_ALLOWED_HOSTS` to the comma-separated host names it is reached by and `CANOPY_WS_ORIGINS` to the comma-separated page origins (`*` allows any origin; the token is still required).
+
+**Generate** builds a seeded off-road map (hills, trees, bushes, rocks, time of day). `canopy test` starts on one of these. Auto-train and **Pilot curriculum** each use a new world per episode so Instinct sees diverse ego-camera data (you drive the curriculum; Instinct drives auto-train). During curriculum an orange ground path is drawn for the human only; it is hidden from Instinct's ego camera. Physics is 2D; the rover and camera drape onto the heightmap. Spawn→goal is **8–35 m** on the default 80 m map, and a rover-width path must exist around trees and rocks (bushes are soft and do not block). On a custom map whose usable span is under 8 m, goal distance scales to 25–80% of that span instead of failing generation. Save/load keeps the heightmap, lighting, and seed on the scene document.
+
+Path dots encode speed: **farther apart → faster**, **closer together → slower** (including maintain).
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q
+# or
+canopy test --headless
+```
+
+## Docs
+
+See `canopy/types.py` for the `InstinctOutput` contract.

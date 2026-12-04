@@ -1,0 +1,56 @@
+name: rc_rover_v1
+platform: ugv
+kinematics: differential_drive
+wheelbase: 0.25
+max_speed: 4.0
+max_accel: 5.0
+min_turn_radius: 3.0
+rover_radius: 0.15
+
+instinct:
+  provider: learned          # trained ONNX Instinct | placeholder
+  model: models/instinct_v0.onnx
+  rate_hz: 10
+
+# Ego camera → Instinct RGB. Forward lidar → hard/soft ranges. No YOLO.
+perception:
+  provider: stub          # stub (default) | heuristic (RGB blob ranges, optional)
+  use_for_instinct: true  # fuse heuristic if enabled; lidar always stamps ranges
+  max_range_m: 18.0
+  rate_hz: 5              # RGB perception cadence if heuristic is on
+  ego_decode_max_w: 320   # decode ego JPEG width before Instinct
+
+
+# Auto-train — Summon on generated wilds; Instinct labels (on-policy)
+auto_train:
+  episodes: 10
+  max_episode_sec: 40
+  save_successes: true
+  retrain_after: false    # true → fine-tune ONNX after ≥20 saved samples
+  scene: procedural
+  seed: 0
+
+embodiment:
+  type: sim
+
+control:
+  lookahead_dot_index: 2
+  default_speed: 2.0
+  # Full left/right teleop maps to ±1/min_turn_radius; reduced further at speed
+  teleop_steer_speed_soften: 0.55
+  speeds:
+    stop: 0.0
+    crawl: 0.5
+    maintain: 2.0
+    accelerate: 3.5
+
+log:
+  path: logs/run_{timestamp}.jsonl
+  # Stage 1 — pilot teacher dataset for Instinct BC
+  instinct_demo: true
+  instinct_demo_path: logs/instinct_demo_{timestamp}.jsonl
+  instinct_demo_hz: 5
+
+runtime:
+  control_hz: 30
+  duration_sec: 15

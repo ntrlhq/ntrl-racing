@@ -1,0 +1,21 @@
+name: stop_before_obstacle
+world:
+  size: [10, 10]
+  obstacles:
+    - type: circle
+      center: [3.0, 0.0]
+      radius: 0.3
+agent:
+  spawn: { x: 0, y: 0, theta: 0 }
+  embodiment: configs/rc_rover.yaml
+# Headless α assert uses rules brain — not the learned heartbeat model
+instinct:
+  provider: placeholder
+mission:
+  type: idle
+duration_sec: 15
+assert:
+  - type: no_collision
+  - type: handled_obstacle
+    min_distance: 0.5
+    clear_x: 3.5

@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Train Instinct v0 from pilot demo JSONL (behavior cloning).
+
+Usage:
+  pip install -e ".[train]"
+  python scripts/train_instinct.py --data logs/instinct_demo_*.jsonl --out models/instinct_v0.onnx
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import glob
+import json
+import random
+import sys
+from io import BytesIO
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from canopy.instinct.learned import (
+    DOT_DIM,
+    DRIVE_LABELS,
+    IMG_H,
+    IMG_W,
+    N_DOTS,
+    STATE_DIM,
+    preprocess_image,
+)
+from canopy.instinct.net import InstinctNet, export_onnx
+
+
+def _load_rows(patterns: list[str]) -> tuple[list[dict], int]:
+    """Parse JSONL files; one corrupt line doesn't kill the whole log."""
+    rows: list[dict] = []
+    bad = 0
+    for pat in patterns:
+        for path in sorted(glob.glob(pat)):
+            with open(path, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        rows.append(json.loads(line))
+                    except json.JSONDecodeError:
+                        bad += 1
+    return rows, bad
+
+
+def _decode_image(row: dict) -> np.ndarray | None:
+    b64 = row.get("jpeg_b64")
+    if not b64:
+        return None
+    try:
+        from PIL import Image
+
+        raw = base64.b64decode(b64)
+        img = Image.open(BytesIO(raw)).convert("RGB")
+        return np.asarray(img, dtype=np.uint8)
+    except Exception:
+        return None
+
+
+def row_to_tensors(row: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, int] | None:
+    img = _decode_image(row)
+    if img is None:
+        # Never train on missing-camera rows (would become all-black frames)
+        return None
+    image_t = preprocess_image(img)
+    odom = row.get("odometry") or {}
+    state = np.asarray(
+        [[float(odom.get("vx", 0.0)), float(odom.get("omega", 0.0))]],
+        dtype=np.float32,
+    )
+    tpath = row.get("teacher_path") or []
+    if len(tpath) < N_DOTS:
+        return None
+    flat = []
+    for i in range(N_DOTS):
+        flat.append(float(tpath[i]["x"]))
+        flat.append(float(tpath[i]["y"]))
+    path = np.asarray(flat, dtype=np.float32)
+    drive = str(row.get("teacher_drive", "maintain"))
+    if drive not in DRIVE_LABELS:
+        drive = "maintain"
+    di = DRIVE_LABELS.index(drive)
+    return image_t[0], state[0], path, di
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Train Instinct BC → ONNX")
+    ap.add_argument("--data", nargs="+", required=True, help="JSONL glob(s)")
+    ap.add_argument("--out", default="models/instinct_v0.onnx")
+    ap.add_argument("--epochs", type=int, default=40)
+    ap.add_argument("--batch", type=int, default=32)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--seed", type=int, default=0)
+    args = ap.parse_args()
+
+    try:
+        import torch
+        import torch.nn.functional as F
+        from torch.utils.data import DataLoader, TensorDataset
+    except ImportError:
+        print("Install train extras: pip install -e \".[train]\"", file=sys.stderr)
+        return 1
+
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+
+    rows, bad_lines = _load_rows(args.data)
+    samples = []
+    skipped_stop = 0
+    skipped_reverse = 0
+    skipped_bad = 0
+    for row in rows:
+        try:
+            item = row_to_tensors(row)
+        except Exception:
+            skipped_bad += 1
+            continue
+        if item is None:
+            continue
+        # Drop idle STOP frames — they teach a deadly latch: vx=0 → stop forever
+        if item[3] == DRIVE_LABELS.index("stop"):
+            skipped_stop += 1
+            continue
+        # Drop reverse teacher paths — v0 learned reverse latches into buildings
+        path_xyz = item[2].reshape(N_DOTS, DOT_DIM)
+        if float(path_xyz[:, 0].mean()) < 0.0:
+            skipped_reverse += 1
+            continue
+        samples.append(item)
+    if len(samples) < 10:
+        print(f"Need ≥10 usable samples, got {len(samples)} from {len(rows)} rows", file=sys.stderr)
+        return 1
+
+    images = torch.from_numpy(np.stack([s[0] for s in samples]))
+    states = torch.from_numpy(np.stack([s[1] for s in samples]))
+    paths = torch.from_numpy(np.stack([s[2] for s in samples]))
+    drives = torch.tensor([s[3] for s in samples], dtype=torch.long)
+
+    n = len(samples)
+    n_val = max(1, n // 10)
+    perm = torch.randperm(n)
+    train_idx, val_idx = perm[n_val:], perm[:n_val]
+
+    def subset(idx: torch.Tensor) -> TensorDataset:
+        return TensorDataset(images[idx], states[idx], paths[idx], drives[idx])
+
+    train_loader = DataLoader(subset(train_idx), batch_size=args.batch, shuffle=True)
+    val_loader = DataLoader(subset(val_idx), batch_size=args.batch)
+
+    device = torch.device("cpu")
+    model = InstinctNet().to(device)
+    opt = torch.optim.Adam(model.parameters(), lr=args.lr)
+
+    # Class weights from remaining labels (stop already dropped)
+    counts = torch.bincount(drives, minlength=len(DRIVE_LABELS)).float().clamp(min=1.0)
+    class_w = (counts.sum() / (len(DRIVE_LABELS) * counts)).to(device)
+
+    print(
+        f"samples={n} skipped_stop={skipped_stop} skipped_reverse={skipped_reverse} "
+        f"bad_rows={skipped_bad + bad_lines} "
+        f"train={len(train_idx)} val={len(val_idx)} img={IMG_H}x{IMG_W} "
+        f"state={STATE_DIM} dot={DOT_DIM}"
+    )
+
+    best_val = float("inf")
+    best_state = None
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        tr_loss = 0.0
+        for img, st, yp, yd in train_loader:
+            img, st, yp, yd = img.to(device), st.to(device), yp.to(device), yd.to(device)
+            pred_p, pred_d = model(img, st)
+            loss = F.mse_loss(pred_p, yp) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            tr_loss += float(loss.item()) * img.size(0)
+        tr_loss /= max(len(train_idx), 1)
+
+        model.eval()
+        va_loss = 0.0
+        with torch.no_grad():
+            for img, st, yp, yd in val_loader:
+                img, st, yp, yd = img.to(device), st.to(device), yp.to(device), yd.to(device)
+                pred_p, pred_d = model(img, st)
+                loss = F.mse_loss(pred_p, yp) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
+                va_loss += float(loss.item()) * img.size(0)
+        va_loss /= max(len(val_idx), 1)
+        if va_loss < best_val:
+            best_val = va_loss
+            best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
+        if epoch == 1 or epoch % 5 == 0 or epoch == args.epochs:
+            print(f"epoch {epoch:3d}  train={tr_loss:.4f}  val={va_loss:.4f}")
+
+    if best_state is not None:
+        model.load_state_dict(best_state)
+
+    out = Path(args.out)
+    if not out.is_absolute():
+        out = ROOT / out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    pt_path = out.with_suffix(".pt")
+    torch.save({"model": model.state_dict(), "drive_labels": DRIVE_LABELS}, pt_path)
+    export_onnx(model, str(out))
+    print(f"wrote {pt_path}")
+    print(f"wrote {out}")
+    print("Set instinct.provider: learned and instinct.model to this onnx, then restart canopy test.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
