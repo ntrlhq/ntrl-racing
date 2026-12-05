@@ -62,7 +62,7 @@ from sim.world import SimWorld, world_from_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_CONFIGS = {
-    "ugv": REPO_ROOT / "configs" / "rc_rover.yaml",
+    "ugv": REPO_ROOT / "configs" / "racing.yaml",
 }
 DEFAULT_CONFIG = PLATFORM_CONFIGS["ugv"]
 SUMMON_ARRIVE_M = 1.2
@@ -142,6 +142,7 @@ class LiveSession:
     next_guide_t: float = 0.0
     # Racing: lap scoring when the installed scene carries a `lap` block
     lap_tracker: LapTracker | None = None
+    last_lap: float | None = None
     best_lap: float | None = None
 
     @property
@@ -246,6 +247,7 @@ class LiveSession:
         self.pedestrians = list(getattr(scene, "pedestrians", []) or [])
         raw_lap = (scene.raw or {}).get("lap")
         self.lap_tracker = LapTracker.from_dict(raw_lap) if isinstance(raw_lap, dict) else None
+        self.last_lap = None
         self.best_lap = None
         self.world = world_from_config(
             self.config,
@@ -433,6 +435,8 @@ class LiveSession:
         self._install_scene(scene, reset_time=False)
         self._store_scene_sync(scene, pending=pending)
         self._apply_summon_from_scene(scene, clear_if_missing=True)
+        if self.mode in ("idle", "roam"):
+            self.mode = "summon"
         assert self.last_scene_sync is not None
         return self.last_scene_sync
 
@@ -1047,13 +1051,18 @@ class LiveSession:
 
         pose = self.embodiment.read_pose()
         if self.lap_tracker is not None:
-            # Lap scoring reads the pose only; a completed lap latches best_lap
+            # Lap scoring reads the pose only; roll seamlessly into the next lap on completion
             if self.lap_tracker.update(pose.x, pose.y, self.sim_t):
-                if self.lap_tracker.lap_t is not None and (
-                    self.best_lap is None or self.lap_tracker.lap_t < self.best_lap
-                ):
-                    self.best_lap = self.lap_tracker.lap_t
-                self._emit_event("lap", f"{self.best_lap:.2f}s")
+                lap_t = self.lap_tracker.lap_t
+                if lap_t is not None:
+                    self.last_lap = lap_t
+                    if self.best_lap is None or lap_t < self.best_lap:
+                        self.best_lap = lap_t
+                    self._emit_event("lap", f"{lap_t:.2f}s")
+                raw_lap = (self.scene.raw or {}).get("lap") if self.scene else None
+                if isinstance(raw_lap, dict):
+                    self.lap_tracker = LapTracker.from_dict(raw_lap)
+                    self.lap_tracker.update(pose.x, pose.y, self.sim_t)
         reuse = self._last_full_obs if self._last_full_obs is not None and self.sim_t < self.next_range_t else None
         observation = self.embodiment.build_observation(self.sim_t, reuse=reuse)
         if reuse is None:
@@ -1117,12 +1126,12 @@ class LiveSession:
 
         # Always refresh Instinct when driving (including pilot) so the thinking HUD stays live
         if self.driving and (self.last_instinct is None or self.sim_t >= self.next_instinct_t):
-            if self.mode == "summon" and self.summon_goal is not None:
-                mission: Any = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
-                if self.lap_tracker is not None and self.lap_tracker.carrot_m > 0.0:
-                    # Rolling goal just ahead on the centerline — drives the full loop
-                    gx, gy, gth = self.lap_tracker.carrot(self.lap_tracker.carrot_m)
-                    mission.goal = Pose(x=gx, y=gy, theta=gth)
+            if self.mode == "summon" and self.lap_tracker is not None and self.lap_tracker.carrot_m > 0.0:
+                # Rolling goal just ahead on the centerline — drives the full loop
+                gx, gy, gth = self.lap_tracker.carrot(self.lap_tracker.carrot_m)
+                mission: Any = SummonMission(goal=Pose(x=gx, y=gy, theta=gth), arrive_radius=SUMMON_ARRIVE_M)
+            elif self.mode == "summon" and self.summon_goal is not None:
+                mission = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
             elif self.mode == "pilot" and self.pilot_curriculum.active and self.summon_goal is not None:
                 # Ghost Summon path while you drive the curriculum goal
                 mission = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
@@ -1133,7 +1142,7 @@ class LiveSession:
                 mission = RoamMission(action=None)
             else:
                 mission = IdleMission()
-            if self.mode == "summon" and self.summon_waypoints:
+            if self.mode == "summon" and self.summon_waypoints and self.lap_tracker is None:
                 guide = self._ego_guide(pose)
             else:
                 guide = []
@@ -1177,7 +1186,7 @@ class LiveSession:
                 if dist <= self.pilot_curriculum.arrive_radius:
                     self.arrived = True
         else:
-            if self.mode == "summon" and self.summon_waypoints:
+            if self.mode == "summon" and self.summon_waypoints and self.lap_tracker is None:
                 g = self.summon_waypoints[0]
                 dist = math.hypot(g.x - pose.x, g.y - pose.y)
                 if dist <= SUMMON_ARRIVE_M:
@@ -1481,7 +1490,7 @@ class LiveSession:
     def _refresh_guide_path(self, pose: Pose) -> None:
         """Ground route around hard cover. HUD draws it; Instinct gets it as a soft-nav hint."""
         remaining = self.summon_waypoints
-        if not remaining or self.world is None:
+        if not remaining or self.world is None or self.lap_tracker is not None:
             self.guide_path = []
             self._guide_from = None
             return
@@ -1552,7 +1561,10 @@ class LiveSession:
         events = list(self.events)
         goal = None
         waypoints: list[dict[str, float]] = []
-        if self.summon_waypoints:
+        if self.lap_tracker is not None and self.lap_tracker.carrot_m > 0.0 and self.mode == "summon":
+            gx, gy, gth = self.lap_tracker.carrot(self.lap_tracker.carrot_m)
+            goal = {"x": gx, "y": gy, "theta": gth}
+        elif self.summon_waypoints:
             waypoints = [
                 {"x": w.x, "y": w.y, "theta": w.theta} for w in self.summon_waypoints
             ]
@@ -1562,7 +1574,7 @@ class LiveSession:
         lap = None
         if self.lap_tracker is not None:
             lap = {
-                "lap_t": self.lap_tracker.lap_t,
+                "lap_t": self.lap_tracker.lap_t if self.lap_tracker.lap_t is not None else self.last_lap,
                 "best": self.best_lap,
                 "progress": self.lap_tracker.progress,
                 "max_lateral": self.lap_tracker.max_lateral,

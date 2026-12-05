@@ -103,3 +103,28 @@ def test_all_track_kinds_renderable_docs() -> None:
         doc = generate_track_doc(3, kind)
         assert len(doc["lap"]["centerline"]) > 10
         assert doc["props"] and doc["roads"]
+
+
+@pytest.mark.asyncio
+async def test_live_session_races_track_cleanly_without_stale_guide() -> None:
+    """Clicking a track + Start in the live bridge sim drives a clean lap with
+    the champion checkpoint (no stale start-line guide pulling it backward)."""
+    session = LiveSession()
+    await session.start()
+    try:
+        session.generate_track(11, "oval", pending=False)
+        assert session.mode == "summon"
+        session.set_driving(True)
+        state = None
+        for _ in range(1500):  # 30s at 50 Hz
+            state = await session.tick()
+            assert not session.world.collided
+            assert state["guide_path"] == []
+            if session.best_lap is not None:
+                break
+        assert session.best_lap is not None
+        assert session.best_lap < 25.0
+        assert state is not None and state["lap"]["lap_t"] == session.best_lap
+    finally:
+        await session.close()
+
