@@ -83,7 +83,7 @@ function updateHud(s) {
   }
   const th = (s.thinking && s.thinking.summary) || "";
   document.getElementById("thinking").textContent = th;
-  document.querySelectorAll(".btn.mode").forEach((b) =>
+  document.querySelectorAll(".btn.mode[data-mode]").forEach((b) =>
     b.classList.toggle("active", b.dataset.mode === s.mode));
 }
 
@@ -92,19 +92,23 @@ function updateHud(s) {
 document.getElementById("gen").onclick = () => {
   const seedRaw = document.getElementById("seed").value;
   const seed = seedRaw ? parseInt(seedRaw, 10) : null;
-  const kind = document.querySelector("#kinds .btn.active")?.dataset.kind || "oval";
-  send({ type: "generate_track", kind, seed });
+  send({ type: "generate_track", kind: currentKind(), seed });
 };
 
 const kindsEl = document.getElementById("kinds");
+function currentKind() {
+  return kindsEl.querySelector(".btn.active")?.dataset.kind || "oval";
+}
 for (const k of KINDS) {
   const b = document.createElement("button");
-  b.className = "btn mode" + (k === "oval" ? " active" : "");
+  b.className = "btn kind" + (k === "oval" ? " active" : "");
   b.dataset.kind = k;
   b.textContent = k;
   b.onclick = () => {
     kindsEl.querySelectorAll(".btn").forEach((x) => x.classList.remove("active"));
     b.classList.add("active");
+    const seedRaw = document.getElementById("seed").value;
+    send({ type: "generate_track", kind: k, seed: seedRaw ? parseInt(seedRaw, 10) : null });
   };
   kindsEl.appendChild(b);
 }
@@ -121,7 +125,6 @@ for (const [name, kind, seed] of BENCH) {
 document.getElementById("start").onclick = () => send({ type: "start" });
 document.getElementById("stop").onclick = () => { send({ type: "stop" }); keys = {}; };
 document.querySelectorAll(".btn.mode[data-mode]").forEach((b) => {
-  if (b.dataset.kind) return;
   b.onclick = () => send({ type: "set_mode", mode: b.dataset.mode });
 });
 document.getElementById("autotrain").onclick = () => send({ type: "auto_train_start", episodes: 10, max_episode_sec: 60 });
