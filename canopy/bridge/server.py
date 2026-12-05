@@ -177,6 +177,9 @@ async def _handle_client_unlocked(
         payload = session.generate_track(seed_i, kind, pending=False)
         send(payload)
         send({"type": "event", "name": "track", "detail": f"{kind} seed={payload.get('seed')}"})
+    elif typ == "set_ugv_count":
+        n = session.set_ugv_count(int(data.get("count", 1)))
+        send({"type": "event", "name": "ugvs", "detail": f"{n} UGV{'s' if n != 1 else ''}"})
     elif typ == "edit_scene":
         scene = data.get("scene")
         if isinstance(scene, dict):

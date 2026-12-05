@@ -9,7 +9,7 @@ rover_radius: 0.15
 
 instinct:
   provider: learned          # trained ONNX Instinct checkpoint | placeholder
-  model: models/racing_r8.onnx
+  model: models/racing_r10.onnx
   rate_hz: 10
 
 # Ego camera → Instinct RGB. Forward lidar → hard/soft ranges. No YOLO.

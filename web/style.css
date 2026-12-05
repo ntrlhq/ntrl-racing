@@ -100,3 +100,43 @@ input[type="range"] { flex: 1; accent-color: var(--accent); }
   background: rgba(10, 13, 20, 0.75); padding: 4px 12px; border-radius: 8px;
   max-width: 80%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+
+.ugv-row { margin-top: 4px; justify-content: space-between; }
+.ugv-row label { font-size: 12px; color: var(--dim); }
+.btnrow.compact { margin-bottom: 0; gap: 4px; }
+.btn.ugv-btn { padding: 4px 9px; font: 600 12px var(--mono); }
+
+#standings {
+  position: absolute; top: 14px; right: 14px;
+  background: rgba(10, 13, 20, 0.86); border: 1px solid var(--line);
+  border-radius: 10px; padding: 8px 12px; min-width: 195px;
+  font: 12px var(--mono); backdrop-filter: blur(6px);
+}
+#standings.hidden { display: none; }
+#standings .st-title {
+  font-size: 10px; letter-spacing: 1.4px; text-transform: uppercase;
+  color: var(--dim); margin-bottom: 6px;
+}
+#standings .st-row {
+  display: flex; align-items: center; gap: 8px; padding: 2px 0;
+}
+#standings .st-pos { color: var(--dim); width: 20px; }
+#standings .st-dot { width: 9px; height: 9px; border-radius: 999px; flex: none; }
+#standings .st-id { font-weight: 700; width: 42px; }
+#standings .st-lap { color: var(--dim); width: 34px; text-align: right; }
+#standings .st-spd { color: var(--accent2); width: 46px; text-align: right; }
+#standings .st-best { color: var(--accent); margin-left: auto; }
+
+#egocam-box {
+  position: absolute; right: 14px; bottom: 14px;
+  background: rgba(10, 13, 20, 0.88); border: 1px solid var(--line);
+  border-radius: 10px; padding: 6px; backdrop-filter: blur(6px);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+}
+.egocam-label {
+  font: 600 9px var(--mono); letter-spacing: 1.1px; color: var(--dim);
+}
+#egocam {
+  width: 112px; height: 112px; border-radius: 6px;
+  border: 1px solid #263147; display: block;
+}

@@ -37,6 +37,16 @@
           <button class="btn mode" data-mode="pilot">Pilot</button>
           <button class="btn mode" data-mode="summon">Summon</button>
         </div>
+        <div class="row ugv-row">
+          <label>UGVs</label>
+          <div id="ugv-counts" class="btnrow compact">
+            <button class="btn ugv-btn active" data-count="1">1</button>
+            <button class="btn ugv-btn" data-count="2">2</button>
+            <button class="btn ugv-btn" data-count="3">3</button>
+            <button class="btn ugv-btn" data-count="4">4</button>
+            <button class="btn ugv-btn" data-count="6">6</button>
+          </div>
+        </div>
         <p class="hint">Pilot: WASD / arrows. Click map in Summon to set a goal.</p>
       </section>
 
@@ -71,6 +81,11 @@
         <div class="stat"><label>mode</label><b id="hud-mode">idle</b><small id="hud-drive"></small></div>
       </div>
       <div id="thinking"></div>
+      <div id="standings" class="hidden"></div>
+      <div id="egocam-box">
+        <div class="egocam-label">EGO CAM (CNN INPUT)</div>
+        <canvas id="egocam" width="128" height="128"></canvas>
+      </div>
     </main>
   </div>
   <script src="app.js"></script>

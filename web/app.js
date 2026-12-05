@@ -86,6 +86,38 @@ function updateHud(s) {
   document.getElementById("thinking").textContent = th;
   document.querySelectorAll(".btn.mode[data-mode]").forEach((b) =>
     b.classList.toggle("active", b.dataset.mode === s.mode));
+  const count = s.ugv_count || 1;
+  document.querySelectorAll(".ugv-btn[data-count]").forEach((b) =>
+    b.classList.toggle("active", Number(b.dataset.count) === count));
+  updateStandings(s.ugvs || []);
+}
+
+function updateStandings(ugvs) {
+  const el = document.getElementById("standings");
+  if (!el) return;
+  if (!ugvs || ugvs.length <= 1) {
+    el.classList.add("hidden");
+    return;
+  }
+  el.classList.remove("hidden");
+  const ranked = [...ugvs].sort((a, b) =>
+    ((b.laps || 0) + (b.progress || 0)) - ((a.laps || 0) + (a.progress || 0)));
+  el.innerHTML =
+    `<div class="st-title">Standings (${ugvs.length} UGVs)</div>` +
+    ranked.map((u, idx) => {
+      const label = (u.id || `ugv_${idx + 1}`).toUpperCase().replace("_", "");
+      const lapNo = (u.laps || 0) + 1;
+      const spd = (u.vx ?? 0).toFixed(1) + "m/s";
+      const best = u.best != null ? u.best.toFixed(1) + "s" : "–";
+      return `<div class="st-row">` +
+        `<span class="st-pos">P${idx + 1}</span>` +
+        `<span class="st-dot" style="background:${u.color || "#ffd23f"}"></span>` +
+        `<span class="st-id">${label}</span>` +
+        `<span class="st-lap">L${lapNo}</span>` +
+        `<span class="st-spd">${spd}</span>` +
+        `<span class="st-best">${best}</span>` +
+      `</div>`;
+    }).join("");
 }
 
 /* ---------- controls ---------- */
@@ -133,6 +165,9 @@ document.getElementById("start").onclick = () => send({ type: "start" });
 document.getElementById("stop").onclick = () => { send({ type: "stop" }); keys = {}; };
 document.querySelectorAll(".btn.mode[data-mode]").forEach((b) => {
   b.onclick = () => send({ type: "set_mode", mode: b.dataset.mode });
+});
+document.querySelectorAll(".ugv-btn[data-count]").forEach((b) => {
+  b.onclick = () => send({ type: "set_ugv_count", count: Number(b.dataset.count) });
 });
 document.getElementById("autotrain").onclick = () => send({ type: "auto_train_start", episodes: 10, max_episode_sec: 60 });
 document.getElementById("curriculum").onclick = () => send({ type: "pilot_curriculum_start", episodes: 10, max_episode_sec: 60 });
@@ -299,14 +334,20 @@ function draw() {
     ctx.stroke(); ctx.setLineDash([]);
   }
 
-  // instinct path dots
-  if (state && state.path_dots && ego) {
-    const c = Math.cos(ego.theta), s = Math.sin(ego.theta);
-    state.path_dots.forEach((d, i) => {
-      const wx = ego.x + c * d.x - s * d.y;
-      const wy = ego.y + s * d.x + c * d.y;
-      ctx.fillStyle = `rgba(74,222,128,${0.9 - i / state.path_dots.length * 0.7})`;
-      ctx.beginPath(); ctx.arc(wx, wy, 0.22, 0, 7); ctx.fill();
+  // instinct path dots (all UGVs)
+  const ugvs = (state && state.ugvs && state.ugvs.length)
+    ? state.ugvs
+    : (ego ? [{ id: "ugv_1", color: "#ffd23f", is_ego: true, x: ego.x, y: ego.y, theta: ego.theta, path: state.path_dots || [] }] : []);
+  for (const u of ugvs) {
+    const pd = u.path || [];
+    if (!pd.length) continue;
+    const c = Math.cos(u.theta), s = Math.sin(u.theta);
+    pd.forEach((d, i) => {
+      const wx = u.x + c * d.x - s * d.y;
+      const wy = u.y + s * d.x + c * d.y;
+      const alpha = (u.is_ego ? 0.9 : 0.48) - (i / pd.length) * (u.is_ego ? 0.7 : 0.35);
+      ctx.fillStyle = u.is_ego ? `rgba(74,222,128,${alpha})` : hexAlpha(u.color || "#38bdf8", alpha);
+      ctx.beginPath(); ctx.arc(wx, wy, u.is_ego ? 0.22 : 0.16, 0, 7); ctx.fill();
     });
   }
 
@@ -319,20 +360,42 @@ function draw() {
     ctx.moveTo(g.x, g.y - 1.4); ctx.lineTo(g.x, g.y + 1.4); ctx.stroke();
   }
 
-  // ego car
-  if (ego) {
-    ctx.save();
-    ctx.translate(ego.x, ego.y); ctx.rotate(ego.theta);
-    ctx.fillStyle = "#ffd23f";
-    ctx.strokeStyle = "#111"; ctx.lineWidth = 0.12;
-    roundRect(-0.55, -0.3, 1.1, 0.6, 0.14); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = "#111";
-    ctx.fillRect(-0.42, -0.34, 0.22, 0.16); ctx.fillRect(-0.42, 0.18, 0.22, 0.16);
-    ctx.fillRect(0.22, -0.34, 0.22, 0.16); ctx.fillRect(0.22, 0.18, 0.22, 0.16);
-    ctx.restore();
+  // draw all UGVs (rivals first, ego on top)
+  for (const u of [...ugvs].reverse()) {
+    drawCar(u, ugvs.length > 1);
   }
 
   ctx.restore();
+}
+
+function drawCar(u, showTag) {
+  ctx.save();
+  ctx.translate(u.x, u.y); ctx.rotate(u.theta);
+  ctx.fillStyle = u.color || "#ffd23f";
+  ctx.strokeStyle = "#111"; ctx.lineWidth = 0.12;
+  roundRect(-0.55, -0.3, 1.1, 0.6, 0.14); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = "rgba(255,255,255,0.75)";
+  ctx.fillRect(0.32, -0.18, 0.14, 0.36);
+  ctx.fillStyle = "#111";
+  ctx.fillRect(-0.42, -0.34, 0.22, 0.16); ctx.fillRect(-0.42, 0.18, 0.22, 0.16);
+  ctx.fillRect(0.22, -0.34, 0.22, 0.16); ctx.fillRect(0.22, 0.18, 0.22, 0.16);
+  ctx.restore();
+  if (showTag) {
+    const num = (u.id || "1").replace(/[^0-9]/g, "") || "1";
+    ctx.save();
+    ctx.font = "bold 0.7px ui-monospace, monospace";
+    ctx.textAlign = "center";
+    ctx.fillStyle = u.color || "#ffd23f";
+    ctx.fillText(`#${num}`, u.x, u.y - 0.75);
+    ctx.restore();
+  }
+}
+
+function hexAlpha(hex, a) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return `rgba(56,189,248,${a})`;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
 }
 
 function roundRect(x, y, w, h, r) {
@@ -346,12 +409,11 @@ function roundRect(x, y, w, h, r) {
 }
 
 /* ---------- ego camera ----------
- * The harness has a real simulated forward lidar (server-side raycasts), and an
- * optional ego camera fed as JPEGs over /ws. This UI renders a top-down crop
- * around the car and streams it — so LearnedInstinct gets a real image input
- * and pilot demos record camera frames. */
-const camCanvas = document.createElement("canvas");
-camCanvas.width = 160; camCanvas.height = 120;
+ * Up-track ego-centric top-down camera (128x128, 16m x 16m, ego at (64, 105),
+ * +fwd UP, +left LEFT) matching canopy/sense/camera.py pixel-for-pixel.
+ * Rendered into #egocam so the user sees the exact CNN input AND streamed over /ws. */
+const camCanvas = document.getElementById("egocam") || document.createElement("canvas");
+camCanvas.width = 128; camCanvas.height = 128;
 const camCtx = camCanvas.getContext("2d");
 let camOn = true;
 let lastCamSent = 0;
@@ -359,42 +421,77 @@ let lastCamSent = 0;
 function sendEgoFrame() {
   if (!camOn || !state || !state.ego || !scene) return;
   const now = performance.now();
-  if (now - lastCamSent < 200) return;  // 5 Hz
+  if (now - lastCamSent < 100) return;  // 10 Hz
   lastCamSent = now;
   const ego = state.ego;
-  const pxPerM = 8;
+  const W = 128, H = 128, u0 = W * 0.5, v0 = H * 0.82;
+  const pxPerM = W / 16.0;  // 8 px/m -> 16m x 16m window (13.1m ahead, 2.9m behind)
+  const ex = ego.x, ey = ego.y, th = ego.theta ?? 0;
+  const c = Math.cos(th), s = Math.sin(th);
+
   camCtx.setTransform(1, 0, 0, 1, 0, 0);
   camCtx.fillStyle = "#101a12";
-  camCtx.fillRect(0, 0, 160, 120);
+  camCtx.fillRect(0, 0, W, H);
   camCtx.save();
-  camCtx.translate(80, 100);           // ego near bottom-center, looking up-track
-  camCtx.rotate(-(ego.theta ?? 0));
-  camCtx.scale(pxPerM, pxPerM);
-  camCtx.translate(-ego.x, -ego.y);
-  // reuse the world drawing by redrawing the visible window only
-  const { w, h } = sceneBounds();
-  camCtx.fillStyle = "#101a12";
-  camCtx.fillRect(0, 0, w, h);
-  if (lap && lap.centerline) {
+  camCtx.setTransform(
+    pxPerM * s,
+    -pxPerM * c,
+    -pxPerM * c,
+    -pxPerM * s,
+    u0 - pxPerM * (s * ex - c * ey),
+    v0 + pxPerM * (c * ex + s * ey),
+  );
+
+  // Track curbs + asphalt ribbon
+  if (lap && lap.centerline && lap.centerline.length > 2) {
+    const hw = lap.half_width || 3.2;
+    camCtx.lineJoin = "round"; camCtx.lineCap = "round";
     camCtx.beginPath();
     lap.centerline.forEach((p, i) => (i ? camCtx.lineTo(p[0], p[1]) : camCtx.moveTo(p[0], p[1])));
     camCtx.closePath();
-    camCtx.strokeStyle = "#3a4150"; camCtx.lineWidth = (lap.half_width || 3) * 2; camCtx.lineJoin = "round"; camCtx.stroke();
+    camCtx.strokeStyle = "#646e80"; camCtx.lineWidth = hw * 2 + 0.7; camCtx.stroke();
+    camCtx.strokeStyle = "#3a4150"; camCtx.lineWidth = hw * 2; camCtx.stroke();
   }
+
+  // Static props
   for (const pr of scene.props || []) {
-    const p = pr.pose, k = pr.kind, s = pr.scale || 1;
-    if (k === "cone") { camCtx.fillStyle = "#ff7a1a"; camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.25 * s, 0, 7); camCtx.fill(); }
-    else if (k === "barrier") { camCtx.save(); camCtx.translate(p.x, p.y); camCtx.rotate(p.theta || 0); camCtx.fillStyle = "#d23c3c"; camCtx.fillRect(-0.8 * s, -0.2 * s, 1.6 * s, 0.4 * s); camCtx.restore(); }
-    else if (k === "tree") { camCtx.fillStyle = "#2c5c38"; camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.7 * s, 0, 7); camCtx.fill(); }
+    const p = pr.pose, k = pr.kind, sc = pr.scale || 1;
+    if (k === "cone") {
+      camCtx.fillStyle = "#ff7a1a";
+      camCtx.beginPath(); camCtx.arc(p.x, p.y, Math.max(0.28, 0.25 * sc), 0, 7); camCtx.fill();
+    } else if (k === "barrier") {
+      camCtx.save(); camCtx.translate(p.x, p.y); camCtx.rotate(p.theta || 0);
+      camCtx.fillStyle = "#d23c3c"; camCtx.fillRect(-0.8 * sc, -0.22 * sc, 1.6 * sc, 0.44 * sc);
+      camCtx.restore();
+    } else if (k === "tree") {
+      camCtx.fillStyle = "#2c5c38";
+      camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.7 * sc, 0, 7); camCtx.fill();
+    } else if (k === "rock") {
+      camCtx.fillStyle = "#767a82";
+      camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.45 * sc, 0, 7); camCtx.fill();
+    } else if (k === "barrel") {
+      camCtx.fillStyle = "#e0a020";
+      camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.35 * sc, 0, 7); camCtx.fill();
+    }
+  }
+
+  // Rival UGVs in ego camera (sky blue #38bdf8 matching camera.py)
+  for (const u of (state.ugvs || [])) {
+    if (u.is_ego) continue;
+    camCtx.save();
+    camCtx.translate(u.x, u.y); camCtx.rotate(u.theta || 0);
+    camCtx.fillStyle = "#38bdf8";
+    camCtx.fillRect(-0.55, -0.32, 1.1, 0.64);
+    camCtx.restore();
   }
   camCtx.restore();
-  // ego
-  camCtx.save();
-  camCtx.translate(80, 100); camCtx.rotate(-(ego.theta ?? 0));
-  camCtx.fillStyle = "#ffd23f"; camCtx.fillRect(-4, -2.4, 8, 4.8);
-  camCtx.restore();
+
+  // Ego UGV upright at (u0, v0)
+  camCtx.fillStyle = "#ffd23f";
+  camCtx.fillRect(u0 - 0.30 * pxPerM, v0 - 0.55 * pxPerM, 0.60 * pxPerM, 1.10 * pxPerM);
+
   try {
-    const url = camCanvas.toDataURL("image/jpeg", 0.7);
+    const url = camCanvas.toDataURL("image/jpeg", 0.75);
     send({ type: "ego_frame", jpeg_b64: url.split(",")[1] });
   } catch { /* canvas tainted or busy — skip frame */ }
 }

@@ -284,18 +284,24 @@ def train(
                     n_r = int(rand_odom.sum())
                     st_aug[rand_odom, 0] = torch.empty(n_r, device=device).uniform_(0.0, 1.8)
                     st_aug[rand_odom, 1] = torch.empty(n_r, device=device).uniform_(-1.0, 1.0)
-            # Headless rows have all-zero images. Without camera noise augmentation,
-            # the CNN weights stay untrained random noise and corrupt outputs when a
-            # live UI streams real RGB ego frames. Randomizing 50% of zero-image rows
-            # teaches the CNN to ignore uncorrelated camera pixels while still
-            # learning real visual cues whenever camera-recorded demos are present.
+            # Headless rows without a camera have all-zero images; real-camera rows
+            # get slight brightness/contrast/noise jitter so PIL and browser Canvas
+            # frames match seamlessly.
             zero_img = img_aug.abs().amax(dim=(1, 2, 3)) < 1e-6
+            real_img = ~zero_img
+            if real_img.any():
+                if img_aug is img:
+                    img_aug = img.clone()
+                n_r = int(real_img.sum())
+                gain = torch.empty((n_r, 3, 1, 1), device=device).uniform_(0.90, 1.10)
+                bias = torch.empty((n_r, 3, 1, 1), device=device).uniform_(-0.04, 0.04)
+                jitter = torch.empty((n_r, 3, IMG_H, IMG_W), device=device).uniform_(-0.02, 0.02)
+                img_aug[real_img] = (img_aug[real_img] * gain + bias + jitter).clamp(0.0, 1.0)
             synth_mask = zero_img & (torch.rand(img_aug.size(0), device=device) < 0.5)
             if synth_mask.any():
                 if img_aug is img:
                     img_aug = img.clone()
                 n_s = int(synth_mask.sum())
-                # Mix smooth colored backgrounds + structured noise matching top-down/3D cams
                 base_col = torch.rand((n_s, 3, 1, 1), device=device) * 0.7
                 noise = torch.rand((n_s, 3, IMG_H, IMG_W), device=device) * 0.4
                 img_aug[synth_mask] = (base_col + noise).clamp(0.0, 1.0)

@@ -1,0 +1,763 @@
+
+pytorch2.15.0:ïê
+ß
+image
+expandcatnode_cat"Concat*
+axis†JD
+	namespace7: canopy.instinct.net.InstinctNet/cat: aten.cat.defaultJY
+pkg.torch.onnx.class_hierarchy7['canopy.instinct.net.InstinctNet', 'aten.cat.default']Jç
+pkg.torch.onnx.fx_nodes%cat : [num_users=1] = call_function[target=torch.ops.aten.cat.default](args = ([%image, %expand], 1), kwargs = {})J)
+pkg.torch.onnx.name_scopes['', 'cat']Jï
+pkg.torch.onnx.stack_tracewFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 52, in forward
+    vis = torch.cat([image, coords], dim=1)
+Œ	
+cat
+cnn.0.weight
+
+cnn.0.biasconv2dnode_conv2d"Conv*
+group†*
+pads@@@@†*
+kernel_shape@@†*
+strides@@†*
+auto_pad"NOTSET†*
+	dilations@@†Jö
+	namespaceå: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.0: torch.nn.modules.conv.Conv2d/conv2d: aten.conv2d.defaultJ¶
+pkg.torch.onnx.class_hierarchyÉ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.conv.Conv2d', 'aten.conv2d.default']J¥
+pkg.torch.onnx.fx_nodeô%conv2d : [num_users=1] = call_function[target=torch.ops.aten.conv2d.default](args = (%cat, %p_cnn_0_weight, %p_cnn_0_bias, [2, 2], [2, 2]), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'cnn', 'cnn.0', 'conv2d']J·
+pkg.torch.onnx.stack_trace¬File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/conv.py", line 565, in forward
+    return self._conv_forward(input, self.weight, self.bias)
+Ö
+conv2drelu	node_relu"ReluJö
+	namespaceå: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.1: torch.nn.modules.activation.ReLU/relu: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']JÉ
+pkg.torch.onnx.fx_nodei%relu : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%conv2d,), kwargs = {})J:
+pkg.torch.onnx.name_scopes['', 'cnn', 'cnn.1', 'relu']JŸ
+pkg.torch.onnx.stack_trace∫File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+⁄	
+relu
+cnn.2.weight
+
+cnn.2.biasconv2d_1node_conv2d_1"Conv*
+group†*
+pads@@@@†*
+kernel_shape@@†*
+strides@@†*
+auto_pad"NOTSET†*
+	dilations@@†Jú
+	namespaceé: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.2: torch.nn.modules.conv.Conv2d/conv2d_1: aten.conv2d.defaultJ¶
+pkg.torch.onnx.class_hierarchyÉ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.conv.Conv2d', 'aten.conv2d.default']J∑
+pkg.torch.onnx.fx_nodeú%conv2d_1 : [num_users=1] = call_function[target=torch.ops.aten.conv2d.default](args = (%relu, %p_cnn_2_weight, %p_cnn_2_bias, [2, 2], [1, 1]), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'cnn', 'cnn.2', 'conv2d_1']J·
+pkg.torch.onnx.stack_trace¬File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/conv.py", line 565, in forward
+    return self._conv_forward(input, self.weight, self.bias)
+ì
+conv2d_1relu_1node_relu_1"ReluJú
+	namespaceé: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.3: torch.nn.modules.activation.ReLU/relu_1: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_1 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%conv2d_1,), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'cnn', 'cnn.3', 'relu_1']JŸ
+pkg.torch.onnx.stack_trace∫File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+ﬁ	
+relu_1
+cnn.4.weight
+
+cnn.4.biasconv2d_2node_conv2d_2"Conv*
+group†*
+pads@@@@†*
+kernel_shape@@†*
+strides@@†*
+auto_pad"NOTSET†*
+	dilations@@†Jú
+	namespaceé: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.4: torch.nn.modules.conv.Conv2d/conv2d_2: aten.conv2d.defaultJ¶
+pkg.torch.onnx.class_hierarchyÉ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.conv.Conv2d', 'aten.conv2d.default']Jπ
+pkg.torch.onnx.fx_nodeû%conv2d_2 : [num_users=1] = call_function[target=torch.ops.aten.conv2d.default](args = (%relu_1, %p_cnn_4_weight, %p_cnn_4_bias, [2, 2], [1, 1]), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'cnn', 'cnn.4', 'conv2d_2']J·
+pkg.torch.onnx.stack_trace¬File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/conv.py", line 565, in forward
+    return self._conv_forward(input, self.weight, self.bias)
+ì
+conv2d_2relu_2node_relu_2"ReluJú
+	namespaceé: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.5: torch.nn.modules.activation.ReLU/relu_2: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_2 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%conv2d_2,), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'cnn', 'cnn.5', 'relu_2']JŸ
+pkg.torch.onnx.stack_trace∫File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+ﬁ	
+relu_2
+cnn.6.weight
+
+cnn.6.biasconv2d_3node_conv2d_3"Conv*
+group†*
+pads@@@@†*
+kernel_shape@@†*
+strides@@†*
+auto_pad"NOTSET†*
+	dilations@@†Jú
+	namespaceé: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.6: torch.nn.modules.conv.Conv2d/conv2d_3: aten.conv2d.defaultJ¶
+pkg.torch.onnx.class_hierarchyÉ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.conv.Conv2d', 'aten.conv2d.default']Jπ
+pkg.torch.onnx.fx_nodeû%conv2d_3 : [num_users=1] = call_function[target=torch.ops.aten.conv2d.default](args = (%relu_2, %p_cnn_6_weight, %p_cnn_6_bias, [2, 2], [1, 1]), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'cnn', 'cnn.6', 'conv2d_3']J·
+pkg.torch.onnx.stack_trace¬File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/conv.py", line 565, in forward
+    return self._conv_forward(input, self.weight, self.bias)
+ì
+conv2d_3relu_3node_relu_3"ReluJú
+	namespaceé: canopy.instinct.net.InstinctNet/cnn: torch.nn.modules.container.Sequential/cnn.7: torch.nn.modules.activation.ReLU/relu_3: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_3 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%conv2d_3,), kwargs = {})J<
+pkg.torch.onnx.name_scopes['', 'cnn', 'cnn.7', 'relu_3']JŸ
+pkg.torch.onnx.stack_trace∫File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+à
+relu_3
+val_9view_1node_view_1"Reshape*
+	allowzero†J§
+	namespaceñ: canopy.instinct.net.InstinctNet/cnn_proj: torch.nn.modules.container.Sequential/cnn_proj.0: torch.nn.modules.linear.Linear/view_1: aten.view.defaultJ¶
+pkg.torch.onnx.class_hierarchyÉ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.view.default']Jè
+pkg.torch.onnx.fx_nodeu%view_1 : [num_users=1] = call_function[target=torch.ops.aten.view.default](args = (%relu_3, [1, 1024]), kwargs = {})JF
+pkg.torch.onnx.name_scopes(['', 'cnn_proj', 'cnn_proj.0', 'view_1']Jú
+pkg.torch.onnx.stack_trace~File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+≤	
+view_1
+cnn_proj.0.weight
+cnn_proj.0.biaslinearnode_linear"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †J¶
+	namespaceò: canopy.instinct.net.InstinctNet/cnn_proj: torch.nn.modules.container.Sequential/cnn_proj.0: torch.nn.modules.linear.Linear/linear: aten.linear.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J±
+pkg.torch.onnx.fx_nodeñ%linear : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%view_1, %p_cnn_proj_0_weight, %p_cnn_proj_0_bias), kwargs = {})JF
+pkg.torch.onnx.name_scopes(['', 'cnn_proj', 'cnn_proj.0', 'linear']JŸ
+pkg.torch.onnx.stack_trace∫File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+£
+linearrelu_4node_relu_4"ReluJ¶
+	namespaceò: canopy.instinct.net.InstinctNet/cnn_proj: torch.nn.modules.container.Sequential/cnn_proj.1: torch.nn.modules.activation.ReLU/relu_4: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']JÖ
+pkg.torch.onnx.fx_nodek%relu_4 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear,), kwargs = {})JF
+pkg.torch.onnx.name_scopes(['', 'cnn_proj', 'cnn_proj.1', 'relu_4']JŸ
+pkg.torch.onnx.stack_trace∫File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 53, in forward
+    feat = self.cnn_proj(self.cnn(vis).flatten(1))
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+±	
+state
+state_mlp.0.weight
+state_mlp.0.biaslinear_1node_linear_1"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †J™
+	namespaceú: canopy.instinct.net.InstinctNet/state_mlp: torch.nn.modules.container.Sequential/state_mlp.0: torch.nn.modules.linear.Linear/linear_1: aten.linear.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J¥
+pkg.torch.onnx.fx_nodeô%linear_1 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%state, %p_state_mlp_0_weight, %p_state_mlp_0_bias), kwargs = {})JJ
+pkg.torch.onnx.name_scopes,['', 'state_mlp', 'state_mlp.0', 'linear_1']J»
+pkg.torch.onnx.stack_trace©File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 54, in forward
+    sfeat = self.state_mlp(state)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+ö
+linear_1relu_5node_relu_5"ReluJ®
+	namespaceö: canopy.instinct.net.InstinctNet/state_mlp: torch.nn.modules.container.Sequential/state_mlp.1: torch.nn.modules.activation.ReLU/relu_5: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_5 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear_1,), kwargs = {})JH
+pkg.torch.onnx.name_scopes*['', 'state_mlp', 'state_mlp.1', 'relu_5']J»
+pkg.torch.onnx.stack_trace©File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 54, in forward
+    sfeat = self.state_mlp(state)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+≥	
+relu_5
+state_mlp.2.weight
+state_mlp.2.biaslinear_2node_linear_2"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †J™
+	namespaceú: canopy.instinct.net.InstinctNet/state_mlp: torch.nn.modules.container.Sequential/state_mlp.2: torch.nn.modules.linear.Linear/linear_2: aten.linear.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']Jµ
+pkg.torch.onnx.fx_nodeö%linear_2 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%relu_5, %p_state_mlp_2_weight, %p_state_mlp_2_bias), kwargs = {})JJ
+pkg.torch.onnx.name_scopes,['', 'state_mlp', 'state_mlp.2', 'linear_2']J»
+pkg.torch.onnx.stack_trace©File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 54, in forward
+    sfeat = self.state_mlp(state)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+ö
+linear_2relu_6node_relu_6"ReluJ®
+	namespaceö: canopy.instinct.net.InstinctNet/state_mlp: torch.nn.modules.container.Sequential/state_mlp.3: torch.nn.modules.activation.ReLU/relu_6: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_6 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear_2,), kwargs = {})JH
+pkg.torch.onnx.name_scopes*['', 'state_mlp', 'state_mlp.3', 'relu_6']J»
+pkg.torch.onnx.stack_trace©File "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 54, in forward
+    sfeat = self.state_mlp(state)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+Ø
+relu_4
+relu_6cat_1
+node_cat_1"Concat*
+axis†JF
+	namespace9: canopy.instinct.net.InstinctNet/cat_1: aten.cat.defaultJY
+pkg.torch.onnx.class_hierarchy7['canopy.instinct.net.InstinctNet', 'aten.cat.default']Jê
+pkg.torch.onnx.fx_nodev%cat_1 : [num_users=1] = call_function[target=torch.ops.aten.cat.default](args = ([%relu_4, %relu_6], 1), kwargs = {})J+
+pkg.torch.onnx.name_scopes['', 'cat_1']Jë
+pkg.torch.onnx.stack_tracesFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 55, in forward
+    x = torch.cat([feat, sfeat], dim=1)
+˛
+cat_1
+head.0.weight
+head.0.biaslinear_3node_linear_3"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †J†
+	namespaceí: canopy.instinct.net.InstinctNet/head: torch.nn.modules.container.Sequential/head.0: torch.nn.modules.linear.Linear/linear_3: aten.linear.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J™
+pkg.torch.onnx.fx_nodeè%linear_3 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%cat_1, %p_head_0_weight, %p_head_0_bias), kwargs = {})J@
+pkg.torch.onnx.name_scopes"['', 'head', 'head.0', 'linear_3']JΩ
+pkg.torch.onnx.stack_traceûFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 56, in forward
+    out = self.head(x)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+˚
+linear_3relu_7node_relu_7"ReluJû
+	namespaceê: canopy.instinct.net.InstinctNet/head: torch.nn.modules.container.Sequential/head.1: torch.nn.modules.activation.ReLU/relu_7: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_7 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear_3,), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'head', 'head.1', 'relu_7']JΩ
+pkg.torch.onnx.stack_traceûFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 56, in forward
+    out = self.head(x)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+Ä	
+relu_7
+head.2.weight
+head.2.biaslinear_4node_linear_4"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †J†
+	namespaceí: canopy.instinct.net.InstinctNet/head: torch.nn.modules.container.Sequential/head.2: torch.nn.modules.linear.Linear/linear_4: aten.linear.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J´
+pkg.torch.onnx.fx_nodeê%linear_4 : [num_users=1] = call_function[target=torch.ops.aten.linear.default](args = (%relu_7, %p_head_2_weight, %p_head_2_bias), kwargs = {})J@
+pkg.torch.onnx.name_scopes"['', 'head', 'head.2', 'linear_4']JΩ
+pkg.torch.onnx.stack_traceûFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 56, in forward
+    out = self.head(x)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+˚
+linear_4relu_8node_relu_8"ReluJû
+	namespaceê: canopy.instinct.net.InstinctNet/head: torch.nn.modules.container.Sequential/head.3: torch.nn.modules.activation.ReLU/relu_8: aten.relu.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.activation.ReLU', 'aten.relu.default']Já
+pkg.torch.onnx.fx_nodem%relu_8 : [num_users=1] = call_function[target=torch.ops.aten.relu.default](args = (%linear_4,), kwargs = {})J>
+pkg.torch.onnx.name_scopes ['', 'head', 'head.3', 'relu_8']JΩ
+pkg.torch.onnx.stack_traceûFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 56, in forward
+    out = self.head(x)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/activation.py", line 143, in forward
+    return F.relu(input, inplace=self.inplace)
+Ä	
+relu_8
+head.4.weight
+head.4.biaslinear_5node_linear_5"Gemm*
+beta  Ä?†*
+transB†*
+alpha  Ä?†*
+transA †J†
+	namespaceí: canopy.instinct.net.InstinctNet/head: torch.nn.modules.container.Sequential/head.4: torch.nn.modules.linear.Linear/linear_5: aten.linear.defaultJ®
+pkg.torch.onnx.class_hierarchyÖ['canopy.instinct.net.InstinctNet', 'torch.nn.modules.container.Sequential', 'torch.nn.modules.linear.Linear', 'aten.linear.default']J´
+pkg.torch.onnx.fx_nodeê%linear_5 : [num_users=2] = call_function[target=torch.ops.aten.linear.default](args = (%relu_8, %p_head_4_weight, %p_head_4_bias), kwargs = {})J@
+pkg.torch.onnx.name_scopes"['', 'head', 'head.4', 'linear_5']JΩ
+pkg.torch.onnx.stack_traceûFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 56, in forward
+    out = self.head(x)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/container.py", line 259, in forward
+    input = module(input)
+  File "/Users/ember/ntrl-racing/.venv/lib/python3.12/site-packages/torch/nn/modules/linear.py", line 134, in forward
+    return F.linear(input, self.weight, self.bias)
+¡
+linear_5
+val_13
+val_17
+val_21
+val_21pathnode_slice_1"SliceJI
+	namespace<: canopy.instinct.net.InstinctNet/slice_1: aten.slice.TensorJZ
+pkg.torch.onnx.class_hierarchy8['canopy.instinct.net.InstinctNet', 'aten.slice.Tensor']Jë
+pkg.torch.onnx.fx_nodew%slice_1 : [num_users=1] = call_function[target=torch.ops.aten.slice.Tensor](args = (%linear_5, 1, 0, 20), kwargs = {})J-
+pkg.torch.onnx.name_scopes['', 'slice_1']Jè
+pkg.torch.onnx.stack_traceqFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 57, in forward
+    path = out[:, : N_DOTS * DOT_DIM]
+›
+linear_5
+val_17
+val_29
+val_21
+val_21drive_logitsnode_slice_2"SliceJI
+	namespace<: canopy.instinct.net.InstinctNet/slice_2: aten.slice.TensorJZ
+pkg.torch.onnx.class_hierarchy8['canopy.instinct.net.InstinctNet', 'aten.slice.Tensor']J§
+pkg.torch.onnx.fx_nodeâ%slice_2 : [num_users=1] = call_function[target=torch.ops.aten.slice.Tensor](args = (%linear_5, 1, 20, 9223372036854775807), kwargs = {})J-
+pkg.torch.onnx.name_scopes['', 'slice_2']Jê
+pkg.torch.onnx.stack_tracerFile "/Users/ember/ntrl-racing/canopy/instinct/net.py", line 58, in forward
+    drive = out[:, N_DOTS * DOT_DIM :]
+main_graph*YBcnn.0.weightj
+locationracing_r9.onnx.dataj
+offset0j
+length12000p*rB
+cnn.0.biasJ`J9<û3xºˇ_9=fW¶;ﬁÓùΩ†ùLæ˜Ù=ø>“º6‘p=ÁáêΩﬂGæZqæÉn8Ωf1˜ºÔ/bæ⁄_¶=Zj≈º»3YΩ$u√º'ôº$fΩo∫= ˚â=äöM=*]0Bcnn.2.weightj
+locationracing_r9.onnx.dataj
+offset12000j
+length41472p*”0B
+cnn.2.biasJ¿úñõº°dØ=J≈m=l∫Ω/u¨Ωî.mΩ/Y4=¸4(Ω Ω…<∏n–<›¡˚;I‚Ω	`<9<Uº[Ü.=ëì=MÆç=g≤àΩSﬁúΩàƒΩéÓ—ºH¸§<Ie>Óèä=f•:Zr‹º»ºÍ<sY$Ωh0¢Ω*U>=XLΩã)ú;f∆2Ω-—3Ωr¬îΩg <gØîΩLÁ[=˙ëÒº∫å<+úüºı/±Ω1˛<È4=%[™ª™Ω≤ØÖΩ$?v=*^@0Bcnn.4.weightj
+locationracing_r9.onnx.dataj
+offset53472j
+length110592p*ì@B
+cnn.4.biasJÄ–‘‰<¶Z™∏s(0=ñ˘Êº|∆Ù<Ù&OΩôãΩº&4<T◊N<€™=ôÄ=Üqºuó∂ºc`ΩûÖΩ-ZΩ¿AêΩ„üVΩcvΩÜ=ÃWΩöì<á≠®Ω.≠ÜΩ∑=Ÿì)ª∑à
+<¯˜<Ù/L=ü®ûΩ	z ΩŒnΩ	…√º¨ôªi≤ºJØº®∞2Ω√JΩ0·∏Ω—˘ÿ<ç”F=Rµ{<Î˘2Ωï'º8ëº‚böªÀ&H=nüMΩ˜÷≠ªˇÜΩÇ~ΩàúΩÔw«ºÂ<¿[2=É{˜<ÇõÖ:π€˛ºñº{qãΩ«i·º§oΩ»|¨ºÈ≠Ω*_@@Bcnn.6.weightj
+locationracing_r9.onnx.dataj
+offset164064j
+length147456p*ì@B
+cnn.6.biasJÄØCº≠ËD= ¥uΩò˘C;	KxΩ<F;ΩgvùΩ±^ú=†m4ΩíÔÑªˆK∆ΩuàΩzüΩª§l=¥Ö:=e…Å=&- ªH‰´Ω4˜g<◊z=òRΩ<»ª[Ãf=D∑]< 0;=gXÇΩ%€ïΩ‡ã=atÒº«5Ω\=\'=â&‰ºrÔu<ƒ˜†ΩjSbΩWrZ=»L≤ΩÖ•,ΩSt.º–ñªfk≠∫◊¯q=„sô<_=âΩsO<M˙bΩrΩDF=XúqΩdILΩïﬂàΩ
+¨I=˚√Mº_€Ωôú»ºHíãΩÔcÄΩxõ^<M¸;⁄Ì"=õÁMΩ2¢øºÃo®º*bÄÄBcnn_proj.0.weightj
+locationracing_r9.onnx.dataj
+offset311520j
+length524288p*ZÄBcnn_proj.0.biasj
+locationracing_r9.onnx.dataj
+offset835808j
+length512p*`Ä
+Bstate_mlp.0.weightj
+locationracing_r9.onnx.dataj
+offset836320j
+length5120p*[ÄBstate_mlp.0.biasj
+locationracing_r9.onnx.dataj
+offset841440j
+length512p*a@ÄBstate_mlp.2.weightj
+locationracing_r9.onnx.dataj
+offset841952j
+length32768p*ô@Bstate_mlp.2.biasJÄ˛¡ØΩht≈Ω≈ZY>BgΩNõèΩV˝¬<'i^=Ò⁄Í=˚ñ∏ºÀı0>CêΩ⁄ü{ΩøºñΩDQΩ}†ÀΩ/R>ïB>Öéÿ=∞ìΩ—˙Êº?:=[jâ=u ,=˚®ï=™ŒE<åI=çZΩÔıÇ<9}Äº&´)º#˚ªl÷˜=„>=ñ“å=æƒ=M≥"ΩDi<’>ÄéΩQó<D?º≤œ=¢û˜=<JΩÁ5∞=>4LΩÃ˙<=Y ∂=›Ôº…>ﬂΩ <[Ê<UBfºV=w¥Z=‰†’ºT)ô<ﬂ|—=@÷=ÉËßΩ¸Ë=4Ω†M)ºÇœTΩ*^¿¿Bhead.0.weightj
+locationracing_r9.onnx.dataj
+offset874720j
+length147456p*W¿Bhead.0.biasj
+locationracing_r9.onnx.dataj
+offset1022176j
+length768p*^Ä¿Bhead.2.weightj
+locationracing_r9.onnx.dataj
+offset1022944j
+length98304p*WÄBhead.2.biasj
+locationracing_r9.onnx.dataj
+offset1121248j
+length512p*]ÄBhead.4.weightj
+locationracing_r9.onnx.dataj
+offset1121760j
+length12288p*sBhead.4.biasJ`lî°<hug<ÑfÄ;¡«<ØûÉ=˛3<Ω1<∞=7ó®;?_Ç=À;øª«ë>!)åΩø–◊=˙§I=C–=+£Zªõ©˙=ãá=r->’r|Ω9pÀΩïcê=Ô@9†sQæ*Y@@Bexpandj
+locationracing_r9.onnx.dataj
+offset1134048j
+length32768p*Bval_9J              *Bval_13J        *Bval_17J       *Bval_21J       *Bval_29JˇˇˇˇˇˇˇZ…
+image
+
+
+
+@
+@"=
+/pkg.torch.export.graph_signature.InputSpec.kind
+USER_INPUT"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"*
+!pkg.torch.onnx.original_node_nameimageZ¡
+state
+
+
+
+"=
+/pkg.torch.export.graph_signature.InputSpec.kind
+USER_INPUT"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"*
+!pkg.torch.onnx.original_node_namestatebÖ
+path
+
+
+"?
+0pkg.torch.export.graph_signature.OutputSpec.kindUSER_OUTPUT",
+!pkg.torch.onnx.original_node_nameslice_1bç
+drive_logits
+
+
+"?
+0pkg.torch.export.graph_signature.OutputSpec.kindUSER_OUTPUT",
+!pkg.torch.onnx.original_node_nameslice_2jÿ
+cnn.0.weight
+
+
+
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"3
+!pkg.torch.onnx.original_node_namep_cnn_0_weightj»
+
+cnn.0.bias
+
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"1
+!pkg.torch.onnx.original_node_namep_cnn_0_biasjÿ
+cnn.2.weight
+
+0
+
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"3
+!pkg.torch.onnx.original_node_namep_cnn_2_weightj»
+
+cnn.2.bias
+
+
+0"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"1
+!pkg.torch.onnx.original_node_namep_cnn_2_biasjÿ
+cnn.4.weight
+
+@
+0
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"3
+!pkg.torch.onnx.original_node_namep_cnn_4_weightj»
+
+cnn.4.bias
+
+
+@"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"1
+!pkg.torch.onnx.original_node_namep_cnn_4_biasjÿ
+cnn.6.weight
+
+@
+@
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"3
+!pkg.torch.onnx.original_node_namep_cnn_6_weightj»
+
+cnn.6.bias
+
+
+@"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"1
+!pkg.torch.onnx.original_node_namep_cnn_6_biasj‹
+cnn_proj.0.weight
+
+
+Ä
+Ä"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"8
+!pkg.torch.onnx.original_node_namep_cnn_proj_0_weightj”
+cnn_proj.0.bias
+	
+Ä"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"6
+!pkg.torch.onnx.original_node_namep_cnn_proj_0_biasj›
+state_mlp.0.weight
+	
+Ä
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"9
+!pkg.torch.onnx.original_node_namep_state_mlp_0_weightj’
+state_mlp.0.bias
+	
+Ä"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"7
+!pkg.torch.onnx.original_node_namep_state_mlp_0_biasj›
+state_mlp.2.weight
+	
+@
+Ä"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"9
+!pkg.torch.onnx.original_node_namep_state_mlp_2_weightj‘
+state_mlp.2.bias
+
+
+@"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"7
+!pkg.torch.onnx.original_node_namep_state_mlp_2_biasj‘
+head.0.weight
+
+
+¿
+¿"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"4
+!pkg.torch.onnx.original_node_namep_head_0_weightjÀ
+head.0.bias
+	
+¿"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"2
+!pkg.torch.onnx.original_node_namep_head_0_biasj‘
+head.2.weight
+
+
+Ä
+¿"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"4
+!pkg.torch.onnx.original_node_namep_head_2_weightjÀ
+head.2.bias
+	
+Ä"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"2
+!pkg.torch.onnx.original_node_namep_head_2_biasj”
+head.4.weight
+	
+
+Ä"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"4
+!pkg.torch.onnx.original_node_namep_head_4_weightj 
+head.4.bias
+
+
+"<
+/pkg.torch.export.graph_signature.InputSpec.kind	PARAMETER"=
+5pkg.torch.export.graph_signature.InputSpec.persistentNone"2
+!pkg.torch.onnx.original_node_namep_head_4_biasjÖ
+expand
+
+
+
+@
+@"c
+$pkg.onnxscript.optimizer.folded_from;['coord_grid', 'val_1', 'val_2', 'val_3', 'val_4', 'val_5']jO
+val_9
+
+
+":
+$pkg.onnxscript.optimizer.folded_from['val_7', 'val_8']j\
+val_13
+
+
+"F
+$pkg.onnxscript.optimizer.folded_from['val_10', 'val_11', 'val_12']j\
+val_17
+
+
+"F
+$pkg.onnxscript.optimizer.folded_from['val_14', 'val_15', 'val_16']j\
+val_21
+
+
+"F
+$pkg.onnxscript.optimizer.folded_from['val_18', 'val_19', 'val_20']j\
+val_29
+
+
+"F
+$pkg.onnxscript.optimizer.folded_from['val_26', 'val_27', 'val_28']j
+cat
+
+
+
+@
+@j 
+conv2d
+
+
+
+ 
+ j
+relu
+
+
+
+ 
+ j"
+conv2d_1
+
+
+0
+
+j 
+relu_1
+
+
+0
+
+j"
+conv2d_2
+
+
+@
+
+j 
+relu_2
+
+
+@
+
+j"
+conv2d_3
+
+
+@
+
+j 
+relu_3
+
+
+@
+
+j
+view_1
+	
+
+Äj
+linear
+	
+
+Äj
+relu_4
+	
+
+Äj
+linear_1
+	
+
+Äj
+relu_5
+	
+
+Äj
+linear_2
+
+
+@j
+relu_6
+
+
+@j
+cat_1
+	
+
+¿j
+linear_3
+	
+
+¿j
+relu_7
+	
+
+¿j
+linear_4
+	
+
+Äj
+relu_8
+	
+
+Äj
+linear_5
+
+
+Ç∫	
+0pkg.torch.export.ExportedProgram.graph_signatureÖ	
+# inputs
+p_cnn_0_weight: PARAMETER target='cnn.0.weight'
+p_cnn_0_bias: PARAMETER target='cnn.0.bias'
+p_cnn_2_weight: PARAMETER target='cnn.2.weight'
+p_cnn_2_bias: PARAMETER target='cnn.2.bias'
+p_cnn_4_weight: PARAMETER target='cnn.4.weight'
+p_cnn_4_bias: PARAMETER target='cnn.4.bias'
+p_cnn_6_weight: PARAMETER target='cnn.6.weight'
+p_cnn_6_bias: PARAMETER target='cnn.6.bias'
+p_cnn_proj_0_weight: PARAMETER target='cnn_proj.0.weight'
+p_cnn_proj_0_bias: PARAMETER target='cnn_proj.0.bias'
+p_state_mlp_0_weight: PARAMETER target='state_mlp.0.weight'
+p_state_mlp_0_bias: PARAMETER target='state_mlp.0.bias'
+p_state_mlp_2_weight: PARAMETER target='state_mlp.2.weight'
+p_state_mlp_2_bias: PARAMETER target='state_mlp.2.bias'
+p_head_0_weight: PARAMETER target='head.0.weight'
+p_head_0_bias: PARAMETER target='head.0.bias'
+p_head_2_weight: PARAMETER target='head.2.weight'
+p_head_2_bias: PARAMETER target='head.2.bias'
+p_head_4_weight: PARAMETER target='head.4.weight'
+p_head_4_bias: PARAMETER target='head.4.bias'
+b_coord_grid: BUFFER target='coord_grid' persistent=False
+image: USER_INPUT
+state: USER_INPUT
+
+# outputs
+slice_1: USER_OUTPUT
+slice_2: USER_OUTPUT
+Ç8
+2pkg.torch.export.ExportedProgram.range_constraints{}B
+ 

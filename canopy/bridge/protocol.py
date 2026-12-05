@@ -27,6 +27,8 @@ def state_payload(
     events: list[dict[str, str]] | None = None,
     platform: str = "ugv",
     lap: dict[str, Any] | None = None,
+    ugv_count: int = 1,
+    ugvs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
         "type": "state",
@@ -50,6 +52,8 @@ def state_payload(
         "cmd": cmd or {"target_velocity": 0.0, "target_curvature": 0.0},
         "thinking": thinking or {},
         "lap": lap,
+        "ugv_count": int(ugv_count),
+        "ugvs": ugvs or [],
     }
 
 

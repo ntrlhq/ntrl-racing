@@ -159,11 +159,13 @@ async def run_round(args: argparse.Namespace) -> dict:
     # 2. fine-tune (DAgger aggregation: include prior rounds from this leaderboard)
     out_model = ROOT / "models" / f"racing_r{rnd}.onnx"
     prior_paths = []
+    min_prior = int(getattr(args, "min_prior_round", 0) or 0)
     if not getattr(args, "fresh_data", False):
         prior_paths = [
             str(ROOT / f"logs/lab/round{e['round']}_tracks.jsonl")
             for e in leaderboard
-            if (ROOT / f"logs/lab/round{e['round']}_tracks.jsonl").is_file()
+            if int(e["round"]) >= min_prior
+            and (ROOT / f"logs/lab/round{e['round']}_tracks.jsonl").is_file()
         ]
     data_globs = [
         *prior_paths,
@@ -287,6 +289,7 @@ def main() -> int:
     r.add_argument("--finetune", action="store_true", default=True)
     r.add_argument("--no-finetune", dest="finetune", action="store_false")
     r.add_argument("--fresh-data", action="store_true", default=False, help="train only on this round's freshly collected dataset")
+    r.add_argument("--min-prior-round", type=int, default=0, help="only aggregate prior round JSONLs with round >= N")
     r.add_argument("--quiet", action="store_true")
     p = sub.add_parser("report", help="print the leaderboard")
     p.add_argument("--json", action="store_true")

@@ -13,7 +13,7 @@ from canopy.bridge.protocol import scene_sync_payload, state_payload
 from canopy.control.pure_pursuit import PurePursuitController
 from canopy.embodiment.sim import SimEmbodiment
 from canopy.instinct.factory import create_instinct
-from canopy.instinct.learned import ego_goal
+from canopy.instinct.learned import LearnedInstinct, ego_goal
 from canopy.instinct.teacher import teacher_path_from_teleop
 from canopy.log.demo import InstinctDemoLogger
 from canopy.perceive import apply_world_to_observation, create_perception
@@ -21,6 +21,7 @@ from canopy.perceive.frames import EgoFrameBusy, decode_ego_frame_async
 from canopy.perceive.stub import StubWorldModel
 from canopy.runtime.config import load_yaml
 from canopy.safety.policy import SafetyPolicy
+from canopy.sense.camera import render_ego_camera
 from canopy.sense.lidar import scan_forward
 from canopy.telemetry import EgoSample, TelemetryFrame, TelemetryLog
 from canopy.types import (
@@ -58,7 +59,7 @@ from canopy.train.auto_eval import (
     buffer_sample_from_instinct,
     sample_summon_goal,
 )
-from sim.world import SimWorld, world_from_config
+from sim.world import Obstacle, SimWorld, world_from_config
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PLATFORM_CONFIGS = {
@@ -66,6 +67,35 @@ PLATFORM_CONFIGS = {
 }
 DEFAULT_CONFIG = PLATFORM_CONFIGS["ugv"]
 SUMMON_ARRIVE_M = 1.2
+MAX_UGVS = 6
+UGV_PALETTE = (
+    "#ffd23f",  # P1 ego — gold
+    "#38bdf8",  # P2 — sky cyan
+    "#fb7185",  # P3 — coral rose
+    "#a78bfa",  # P4 — violet
+    "#34d399",  # P5 — emerald
+    "#fb923c",  # P6 — tangerine
+)
+
+
+@dataclass
+class RivalUGV:
+    """An autonomous rival UGV sharing the same track & LearnedInstinct ONNX."""
+
+    id: str
+    color: str
+    world: SimWorld
+    embodiment: SimEmbodiment
+    controller: PurePursuitController
+    safety: SafetyPolicy
+    lap_tracker: LapTracker | None = None
+    laps_done: int = 0
+    last_lap: float | None = None
+    best_lap: float | None = None
+    last_instinct: InstinctOutput | None = None
+    next_instinct_t: float = 0.0
+    _last_full_obs: Any = None
+    next_range_t: float = 0.0
 
 
 @dataclass
@@ -142,8 +172,12 @@ class LiveSession:
     next_guide_t: float = 0.0
     # Racing: lap scoring when the installed scene carries a `lap` block
     lap_tracker: LapTracker | None = None
+    ego_laps_done: int = 0
     last_lap: float | None = None
     best_lap: float | None = None
+    # Multi-UGV racing fleet (1 = ego only, up to MAX_UGVS)
+    ugv_count: int = 1
+    rivals: list[RivalUGV] = field(default_factory=list)
 
     @property
     def summon_goal(self) -> Pose | None:
@@ -247,6 +281,7 @@ class LiveSession:
         self.pedestrians = list(getattr(scene, "pedestrians", []) or [])
         raw_lap = (scene.raw or {}).get("lap")
         self.lap_tracker = LapTracker.from_dict(raw_lap) if isinstance(raw_lap, dict) else None
+        self.ego_laps_done = 0
         self.last_lap = None
         self.best_lap = None
         self.world = world_from_config(
@@ -278,6 +313,114 @@ class LiveSession:
         self.next_guide_t = 0.0
         if reset_time:
             self.sim_t = 0.0
+        self._spawn_rivals()
+
+    def set_ugv_count(self, count: int) -> int:
+        """Set total number of autonomous UGVs on track (1..MAX_UGVS) and grid-spawn them."""
+        self.ugv_count = max(1, min(MAX_UGVS, int(count)))
+        if self.scene is not None:
+            self._spawn_rivals()
+        return self.ugv_count
+
+    def _grid_pose(self, slot: int) -> Pose:
+        """Staggered F1 starting grid pose behind start/finish for rival slot >= 1."""
+        assert self.scene is not None
+        if self.lap_tracker is not None and len(self.lap_tracker._pts) >= 4:
+            pts = self.lap_tracker._pts
+            n = len(pts)
+            # Walk backward along closed centerline from start/finish (index 0)
+            target_back = 3.4 * slot
+            acc = 0.0
+            idx = 0
+            for _ in range(n):
+                prev_i = (idx - 1) % n
+                seg = math.hypot(pts[idx][0] - pts[prev_i][0], pts[idx][1] - pts[prev_i][1])
+                if acc + seg >= target_back:
+                    frac = (target_back - acc) / max(seg, 1e-6)
+                    bx = pts[idx][0] + frac * (pts[prev_i][0] - pts[idx][0])
+                    by = pts[idx][1] + frac * (pts[prev_i][1] - pts[idx][1])
+                    tx = pts[idx][0] - pts[prev_i][0]
+                    ty = pts[idx][1] - pts[prev_i][1]
+                    th = math.atan2(ty, tx)
+                    break
+                acc += seg
+                idx = prev_i
+            else:
+                bx, by = pts[0]
+                th = self.scene.ego_spawn.theta
+            # Alternate left/right of centerline so cars launch side-by-side cleanly
+            lat_mag = min(0.95, max(0.0, self.lap_tracker.half_width - 1.25))
+            lat = lat_mag if (slot % 2 == 1) else -lat_mag
+            nx, ny = -math.sin(th), math.cos(th)
+            cx, cy = bx + nx * lat, by + ny * lat
+            # Fall back to centerline if lateral offset is too close to an edge obstacle
+            for ob in self.scene.obstacles:
+                if math.hypot(cx - ob.center[0], cy - ob.center[1]) < ob.radius + 0.65:
+                    cx, cy = bx, by
+                    break
+            return Pose(cx, cy, th)
+
+        # Non-circuit work site: staggered formation behind ego spawn
+        sp = self.scene.ego_spawn
+        row = (slot + 1) // 2
+        side = 1.0 if (slot % 2 == 1) else -1.0
+        c, s = math.cos(sp.theta), math.sin(sp.theta)
+        dx = -2.4 * row
+        dy = 1.8 * side
+        w, h = self.scene.size
+        gx = max(2.0, min(w - 2.0, sp.x + c * dx - s * dy))
+        gy = max(2.0, min(h - 2.0, sp.y + s * dx + c * dy))
+        return Pose(gx, gy, sp.theta)
+
+    def _spawn_rivals(self) -> None:
+        self.rivals = []
+        if self.scene is None or self.ugv_count <= 1:
+            return
+        raw_lap = (self.scene.raw or {}).get("lap")
+        base_dyn = [
+            *npc_obstacles(self.npcs),
+            *pedestrian_obstacles(self.pedestrians),
+        ]
+        for slot in range(1, self.ugv_count):
+            pose = self._grid_pose(slot)
+            w = world_from_config(
+                self.config,
+                size=self.scene.size,
+                obstacles=list(self.scene.obstacles),
+                pose=pose,
+                dynamic_obstacles=list(base_dyn),
+            )
+            emb = SimEmbodiment(world=w)
+            emb._dt = self.dt
+            ctrl = PurePursuitController(
+                {
+                    **self.config.get("control", {}),
+                    "speeds": {
+                        key: value * self.config.get("control", {}).get("speed_scale", 1.0)
+                        for key, value in self.config.get("control", {}).get("speeds", {}).items()
+                    },
+                    "max_speed": self.config["max_speed"],
+                    "wheelbase": self.config["wheelbase"],
+                    "min_turn_radius": self.config.get("min_turn_radius", 3.0),
+                }
+            )
+            saf = SafetyPolicy(self.config.get("safety", {}))
+            lt = LapTracker.from_dict(raw_lap) if isinstance(raw_lap, dict) else None
+            if lt is not None:
+                lt.update(pose.x, pose.y, self.sim_t)
+            color = UGV_PALETTE[slot % len(UGV_PALETTE)]
+            self.rivals.append(
+                RivalUGV(
+                    id=f"ugv_{slot + 1}",
+                    color=color,
+                    world=w,
+                    embodiment=emb,
+                    controller=ctrl,
+                    safety=saf,
+                    lap_tracker=lt,
+                    next_instinct_t=self.sim_t + 0.02 * slot,
+                )
+            )
 
     def apply_scene(self, scene: SceneWorld) -> None:
         if self.auto_train.active:
@@ -1051,21 +1194,27 @@ class LiveSession:
         step_npcs(self.npcs, self.dt, lanes=self.scene.lanes if self.scene else [])
         walk = self.scene.walkways if self.scene else []
         step_pedestrians(self.pedestrians, self.dt, walkways=walk)
-        self.world.dynamic_obstacles = [
+        base_dyn = [
             *npc_obstacles(self.npcs),
             *pedestrian_obstacles(self.pedestrians),
         ]
+        rival_obs = [
+            Obstacle(type="circle", center=(r.world.pose.x, r.world.pose.y), radius=0.42, kind="npc")
+            for r in self.rivals
+        ]
+        self.world.dynamic_obstacles = [*base_dyn, *rival_obs]
 
         pose = self.embodiment.read_pose()
         if self.lap_tracker is not None:
             # Lap scoring reads the pose only; roll seamlessly into the next lap on completion
             if self.lap_tracker.update(pose.x, pose.y, self.sim_t):
+                self.ego_laps_done += 1
                 lap_t = self.lap_tracker.lap_t
                 if lap_t is not None:
                     self.last_lap = lap_t
                     if self.best_lap is None or lap_t < self.best_lap:
                         self.best_lap = lap_t
-                    self._emit_event("lap", f"{lap_t:.2f}s")
+                    self._emit_event("lap", f"UGV1 {lap_t:.2f}s")
                 raw_lap = (self.scene.raw or {}).get("lap") if self.scene else None
                 if isinstance(raw_lap, dict):
                     self.lap_tracker = LapTracker.from_dict(raw_lap)
@@ -1081,6 +1230,17 @@ class LiveSession:
             and self.sim_t - self.last_ego_frame_t < 2.0
         ):
             observation.image = self.last_ego_image
+        elif self.scene is not None and (
+            self.last_instinct is None or self.sim_t >= self.next_instinct_t
+        ):
+            # Headless / pre-stream fallback: render real top-down ego camera server-side
+            observation.image = render_ego_camera(
+                pose,
+                centerline=self.lap_tracker._pts if self.lap_tracker is not None else None,
+                half_width=self.lap_tracker.half_width if self.lap_tracker is not None else 3.2,
+                obstacles=self.world.obstacles,
+                other_ugvs=[r.world.pose for r in self.rivals],
+            )
 
         hm = self.scene.heightmap if self.scene else None
         lidar = scan_forward(pose, self.world.all_obstacles(), heightmap=hm)
@@ -1209,6 +1369,8 @@ class LiveSession:
 
         self.embodiment.apply(cmd)
         self.last_cmd = cmd
+        if self.rivals:
+            await self._tick_rivals(base_dyn, pose)
 
         # Stage 1: log pilot teacher samples for Instinct BC
         if (
@@ -1551,11 +1713,105 @@ class LiveSession:
         self._guide_from = (pose.x, pose.y)
         self.next_guide_t = self.sim_t + 0.35
 
+    async def _tick_rivals(self, base_dyn: list[Obstacle], ego_pose: Pose) -> None:
+        """Advance every rival UGV using real ego camera + lidar + shared Instinct."""
+        assert self.scene is not None and self.limits is not None
+        hm = self.scene.heightmap
+        raw_lap = (self.scene.raw or {}).get("lap")
+        is_learned = isinstance(self.instinct, LearnedInstinct)
+        for r in self.rivals:
+            others = [ego_pose] + [o.world.pose for o in self.rivals if o is not r]
+            r.world.dynamic_obstacles = [
+                *base_dyn,
+                *[
+                    Obstacle(type="circle", center=(op.x, op.y), radius=0.42, kind="npc")
+                    for op in others
+                ],
+            ]
+            rpose = r.embodiment.read_pose()
+            if r.lap_tracker is not None:
+                if r.lap_tracker.update(rpose.x, rpose.y, self.sim_t):
+                    r.laps_done += 1
+                    lt = r.lap_tracker.lap_t
+                    if lt is not None:
+                        r.last_lap = lt
+                        if r.best_lap is None or lt < r.best_lap:
+                            r.best_lap = lt
+                        self._emit_event("lap", f"{r.id.upper()} {lt:.2f}s")
+                    if isinstance(raw_lap, dict):
+                        r.lap_tracker = LapTracker.from_dict(raw_lap)
+                        r.lap_tracker.update(rpose.x, rpose.y, self.sim_t)
+
+            if r.last_instinct is None or self.sim_t >= r.next_instinct_t:
+                reuse = r._last_full_obs if r._last_full_obs is not None and self.sim_t < r.next_range_t else None
+                robs = r.embodiment.build_observation(self.sim_t, reuse=reuse)
+                if reuse is None:
+                    r._last_full_obs = robs
+                    r.next_range_t = self.sim_t + self.instinct_period
+                lidar = scan_forward(rpose, r.world.all_obstacles(), heightmap=hm)
+                robs.obstacle_range_ahead = lidar.hard_ahead
+                robs.obstacle_range_left = lidar.hard_left
+                robs.obstacle_range_right = lidar.hard_right
+                if lidar.soft_ahead is not None:
+                    robs.soft_range_ahead = lidar.soft_ahead
+                if lidar.soft_left is not None:
+                    robs.soft_range_left = lidar.soft_left
+                if lidar.soft_right is not None:
+                    robs.soft_range_right = lidar.soft_right
+                robs.image = render_ego_camera(
+                    rpose,
+                    centerline=r.lap_tracker._pts if r.lap_tracker is not None else None,
+                    half_width=r.lap_tracker.half_width if r.lap_tracker is not None else 3.2,
+                    obstacles=r.world.obstacles,
+                    other_ugvs=others,
+                )
+                if r.lap_tracker is not None:
+                    rmission: Any = RoamMission()
+                    if is_learned:
+                        hint_m = r.lap_tracker.carrot_m if r.lap_tracker.carrot_m > 0.0 else 12.0
+                        cx, cy, _ = r.lap_tracker.carrot(hint_m)
+                        gfwd, gleft = ego_goal(rpose, Pose(cx, cy, 0.0))
+                        rguide = [PathDot(x=gfwd, y=gleft, t=1.0)]
+                    else:
+                        from canopy.instinct.summon_route import world_polyline_to_dots
+
+                        rguide = world_polyline_to_dots(
+                            rpose, r.lap_tracker.line_ahead(rpose.x, rpose.y, 40.0)
+                        )
+                elif self.summon_goal is not None:
+                    rmission = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
+                    rguide = []
+                else:
+                    rmission = RoamMission()
+                    rguide = []
+                rinn = InstinctInput(
+                    observation=robs,
+                    pose=rpose,
+                    mission=rmission,
+                    embodiment_limits=self.limits,
+                    previous_output=r.last_instinct,
+                    guide=rguide,
+                )
+                r.last_instinct = await self.instinct.infer(rinn)
+                r.next_instinct_t = self.sim_t + self.instinct_period
+
+            rcmd = r.controller.track(rpose, r.last_instinct)
+            rcmd = r.safety.filter(rcmd)
+            r.embodiment.apply(rcmd)
+
     def _ego_guide(self, pose: Pose) -> list:
-        """Ego-frame snippet of the orange corridor for Instinct soft-nav."""
+        """Direction hint for Instinct:
+        - LearnedInstinct on a circuit: ONLY the far ~25m compass direction (no close centerline rail!).
+        - Heuristic PlaceholderInstinct / Summon work-site: full corridor polyline dots.
+        """
+        self._refresh_guide_path(pose)
+        if self.lap_tracker is not None and isinstance(self.instinct, LearnedInstinct):
+            hint_m = self.lap_tracker.carrot_m if self.lap_tracker.carrot_m > 0.0 else 12.0
+            cx, cy, _ = self.lap_tracker.carrot(hint_m)
+            gfwd, gleft = ego_goal(pose, Pose(cx, cy, 0.0))
+            return [PathDot(x=gfwd, y=gleft, t=1.0)]
         from canopy.instinct.summon_route import world_polyline_to_dots
 
-        self._refresh_guide_path(pose)
         pts = [(float(p["x"]), float(p["y"])) for p in self.guide_path]
         if len(pts) < 2:
             return []
@@ -1601,10 +1857,51 @@ class LiveSession:
             lap = {
                 "lap_t": self.lap_tracker.lap_t if self.lap_tracker.lap_t is not None else self.last_lap,
                 "best": self.best_lap,
+                "laps": self.ego_laps_done,
                 "progress": self.lap_tracker.progress,
                 "max_lateral": self.lap_tracker.max_lateral,
                 "off_track_sec": self.lap_tracker.off_track_sec,
             }
+        ugvs: list[dict[str, Any]] = [
+            {
+                "id": "ugv_1",
+                "color": UGV_PALETTE[0],
+                "is_ego": True,
+                "x": pose.x,
+                "y": pose.y,
+                "theta": pose.theta,
+                "vx": vx,
+                "omega": omega,
+                "laps": self.ego_laps_done,
+                "progress": self.lap_tracker.progress if self.lap_tracker is not None else 0.0,
+                "lap_t": (self.lap_tracker.lap_t if self.lap_tracker and self.lap_tracker.lap_t is not None else self.last_lap),
+                "best": self.best_lap,
+                "collided": self.world.collided,
+                "path": dots,
+            }
+        ]
+        for r in self.rivals:
+            rp = r.world.pose
+            rvx, romega = r.world.velocity
+            rdots = [{"x": d.x, "y": d.y} for d in r.last_instinct.path] if r.last_instinct else []
+            ugvs.append(
+                {
+                    "id": r.id,
+                    "color": r.color,
+                    "is_ego": False,
+                    "x": rp.x,
+                    "y": rp.y,
+                    "theta": rp.theta,
+                    "vx": rvx,
+                    "omega": romega,
+                    "laps": r.laps_done,
+                    "progress": r.lap_tracker.progress if r.lap_tracker is not None else 0.0,
+                    "lap_t": (r.lap_tracker.lap_t if r.lap_tracker and r.lap_tracker.lap_t is not None else r.last_lap),
+                    "best": r.best_lap,
+                    "collided": r.world.collided,
+                    "path": rdots,
+                }
+            )
         return state_payload(
             t=self.sim_t,
             driving=self.driving,
@@ -1635,6 +1932,8 @@ class LiveSession:
             events=events,
             platform=self.platform,
             lap=lap,
+            ugv_count=self.ugv_count,
+            ugvs=ugvs,
         )
 
     def _record_telemetry(self, pose: Pose) -> TelemetryFrame:
