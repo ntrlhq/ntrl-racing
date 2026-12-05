@@ -77,8 +77,24 @@ canopy test --headless --scenario sim/scenarios/stop_before_obstacle.yaml
 `sim/trackgen.py` generates closed circuits deterministically per `(kind, seed)`
 (string-seeded, so identical across processes): gate cones flank the racing
 line (soft), barrier curbs sit at the edges (hard), and road segments give
-lane-following a lane graph. `benchmarks/tracks.yaml` pins 8 tracks (2 per
-kind). Add tracks by appending to the manifest.
+lane-following a lane graph. Kinds: `oval`, `kidney`, `figure8`, `slalom`, and
+`random` — an unseen circuit every seed (closed Catmull-Rom through jittered
+control points: straights, sweepers, hairpins, esses). `benchmarks/tracks.yaml`
+pins 8 fixed tracks for eval; use `random` + fresh seeds for training data so
+the model never overfits the eval set (`checkpoint_lab.py round --random-tracks N`).
+
+A run finishes on a full loop (`sim/lap.py` LapTracker — arc-length progress, not
+just crossing the line); that time is the lap. The only guidance is the general
+racing line (centerline points ahead, drawn orange, fed to Instinct as soft-nav)
+plus a far-ahead direction goal 25 m up the line — no close summon point, so the
+model picks its own line, braking and apex.
+
+## Work sites (general UGV, not racing)
+
+`benchmarks/worksites.yaml` pins seeded procedural wilds (off-road, obstacles,
+NPC traffic) with a summon work goal, scored by arrival:
+`eval_checkpoints.py --benchmark benchmarks/worksites.yaml --all`. The sim UI
+has a **Work site** button for these.
 
 **A lap is a real lap.** The rover spawns a few metres behind the start/finish
 line; `sim/lap.py` measures forward progress along the centerline and the lap
