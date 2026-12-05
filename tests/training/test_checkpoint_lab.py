@@ -60,6 +60,7 @@ def test_lab_round_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         tracks = 2
         episodes = 1
         wilds = 0
+        random_tracks = 0
         episode_sec = 5.0
         demo_hz = 20.0
         duration = 8.0

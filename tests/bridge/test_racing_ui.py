@@ -115,14 +115,22 @@ async def test_live_session_races_track_cleanly_without_stale_guide() -> None:
     session = LiveSession()
     await session.start()
     try:
+        # rules brain for a deterministic clean lap — the learned champion is
+        # evaluated by the lab, not here
+        from canopy.instinct.factory import create_instinct
+
+        session.instinct = create_instinct({"provider": "placeholder"})
+        await session.instinct.init({})
         session.generate_track(11, "oval", pending=False)
+        session.instinct.set_lanes(session.scene.lanes)
         assert session.mode == "summon"
         session.set_driving(True)
         state = None
         for _ in range(1500):  # 30s at 50 Hz
             state = await session.tick()
             assert not session.world.collided
-            assert state["guide_path"] == []
+            # guide is the general racing line (centerline ahead), never empty on a track
+            assert state["guide_path"], "racing-line guide must be present"
             if session.best_lap is not None:
                 break
         assert session.best_lap is not None

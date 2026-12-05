@@ -15,12 +15,12 @@ import math
 import random
 from typing import Any
 
-TRACK_KINDS = ("oval", "kidney", "figure8", "slalom")
+TRACK_KINDS = ("oval", "kidney", "figure8", "slalom", "random")
 
 TRACK_HALF_WIDTH_M = 3.0      # drivable half width (curbs sit at ±this)
 GATE_SPACING_M = 10.0         # cone gate every N meters along the loop
 GATE_OFFSET_M = 2.0           # each gate is a cone pair this far either side of the centerline
-CARROT_M = 6.0                # rolling route hint: goal this far ahead along the centerline
+CARROT_M = 25.0               # rolling goal this far ahead on the centerline — a far direction hint, not a close target; the model picks its own line/braking
 CURB_SPACING_M = 6.0          # barrier curb every N meters per edge (gaps are policed by lap off-track timing)
 SAMPLE_SPACING_M = 2.0        # centerline sampling / road segment length
 MARGIN_M = 9.0                # world margin around the track bounding box
@@ -95,7 +95,36 @@ def _centerline(kind: str, rng: random.Random) -> list[tuple[float, float]]:
         k = 2 * math.pi * n_wig / length
         amp = min(rng.uniform(2.0, 3.5), 0.2 / (k * k))
         return _slalom_loop(length, half_w, amp, n_wig, n_straight=24, n_arc=16)
+    if kind == "random":
+        # Unseen circuit: closed Catmull-Rom spline through jittered control
+        # points — straights, sweepers, hairpins, esses, all mixed.
+        n = rng.randint(6, 10)
+        base_r = rng.uniform(14.0, 24.0)
+        cps = []
+        for i in range(n):
+            a = 2.0 * math.pi * i / n
+            r = base_r * rng.uniform(0.55, 1.45)
+            cps.append((r * math.cos(a), r * math.sin(a)))
+        return _catmull_rom_closed(cps, samples_per_seg=14)
     raise ValueError(f"unknown track kind {kind!r}")
+
+
+def _catmull_rom_closed(cps: list[tuple[float, float]], samples_per_seg: int) -> list[tuple[float, float]]:
+    """Closed Catmull-Rom spline through control points → smooth closed loop."""
+    pts: list[tuple[float, float]] = []
+    n = len(cps)
+    for i in range(n):
+        p0 = cps[(i - 1) % n]
+        p1 = cps[i]
+        p2 = cps[(i + 1) % n]
+        p3 = cps[(i + 2) % n]
+        for k in range(samples_per_seg):
+            t = k / samples_per_seg
+            t2, t3 = t * t, t * t * t
+            x = 0.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3)
+            y = 0.5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)
+            pts.append((x, y))
+    return pts
 
 
 def _slalom_loop(length: float, half_w: float, amp: float, n_wig: int, n_straight: int, n_arc: int) -> list[tuple[float, float]]:
@@ -306,17 +335,62 @@ def generate_track_scenario(
     return scenario
 
 
+def generate_wild_scenario(
+    seed: int,
+    *,
+    embodiment: str = "configs/rc_rover.yaml",
+    duration_sec: float = 60.0,
+    provider: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """General-UGV work site: a seeded procedural wilds map with a work goal
+    (summon arrival, not laps)."""
+    from sim.worldgen import generate_world
+    from sim.scene_loader import parse_scene
+
+    gw = generate_world(int(seed))
+    scene = parse_scene(gw.scene)
+    goal = gw.goal or (scene.raw or {}).get("summon_goal")
+    gx = float(goal[0] if isinstance(goal, (list, tuple)) else goal["x"])
+    gy = float(goal[1] if isinstance(goal, (list, tuple)) else goal["y"])
+    instinct: dict[str, Any] = {}
+    if provider:
+        instinct["provider"] = provider
+    if model:
+        instinct["provider"] = "learned"
+        instinct["model"] = model
+    scenario: dict[str, Any] = {
+        "name": f"wild_{seed}",
+        "world": {"size": list(scene.size), "obstacles": _obstacle_dicts(scene.raw or gw.scene)},
+        "agent": {"spawn": {"x": scene.ego_spawn.x, "y": scene.ego_spawn.y, "theta": scene.ego_spawn.theta},
+                  "embodiment": embodiment},
+        "mission": {"type": "summon", "goal": {"x": gx, "y": gy}},
+        "duration_sec": duration_sec,
+        "assert": [{"type": "no_collision"}, {"type": "arrive_within", "max_sec": duration_sec}],
+    }
+    if instinct:
+        scenario["instinct"] = instinct
+    return scenario
+
+
 def load_benchmark(path: str | Any) -> list[dict[str, Any]]:
-    """Read a benchmark manifest: {tracks: [{name, kind, seed}, ...]}."""
+    """Read a benchmark manifest: {tracks: [{name, kind, seed}, ...]} or
+    {worksites: [{name, seed}, ...]} for general-UGV work maps."""
     from canopy.runtime.config import load_yaml
 
     data = load_yaml(path)
-    tracks = data.get("tracks", [])
     out = []
-    for t in tracks:
+    for t in data.get("tracks", []):
         out.append({
             "name": str(t.get("name", f"{t.get('kind')}_{t.get('seed')}")),
+            "type": "track",
             "kind": str(t["kind"]),
             "seed": int(t["seed"]),
+        })
+    for w in data.get("worksites", []):
+        out.append({
+            "name": str(w.get("name", f"wild_{w.get('seed')}")),
+            "type": "work",
+            "seed": int(w["seed"]),
         })
     return out

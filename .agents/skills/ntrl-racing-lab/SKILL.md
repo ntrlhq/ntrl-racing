@@ -47,7 +47,10 @@ collisions, then lower mean lap. Never hand-edit `leaderboard.json` or
 
 The round report's `suggest` block is the starting point:
 
-- `dnf_tracks` / `more_episodes` → raise `--episodes`, `--episode_sec`, `--tracks`
+- `dnf_tracks` / `more_episodes` → raise `--episodes`, `--episode_sec`, `--tracks`,
+  and add `--random-tracks N` so training sees never-seen circuits, not just the
+  fixed eval set
+- work-site (general UGV) eval: `eval_checkpoints.py --benchmark benchmarks/worksites.yaml`
 - `collisions > 0` → add `--wilds`, consider lower `--lr`
 - all laps clean → chase speed: more `--epochs`, lower `--lr`, keep
   `--teacher champion` (default) for DAgger-style on-policy data

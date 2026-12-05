@@ -108,6 +108,12 @@ class LapTracker:
             return True
         return False
 
+    def line_ahead(self, count: int = 40) -> list[tuple[float, float]]:
+        """Centerline points from the rover's current position forward — the
+        general racing line. This is all the guidance a driver should get."""
+        start = self._idx if self._idx is not None else 0
+        return [self._pts[(start + k) % self._n] for k in range(count)]
+
     def carrot(self, ahead_m: float) -> tuple[float, float, float]:
         """Point `ahead_m` of arc length ahead of the rover along the centerline (x, y, heading).
 

@@ -1488,9 +1488,27 @@ class LiveSession:
         }
 
     def _refresh_guide_path(self, pose: Pose) -> None:
-        """Ground route around hard cover. HUD draws it; Instinct gets it as a soft-nav hint."""
+        """Guide for the HUD + Instinct soft-nav.
+
+        On a circuit (lap block present) the guide is the general racing line:
+        centerline points ahead of the rover. No rolling close goal — the model
+        picks its own line, braking and apex. Off-track, it's the ground route
+        around hard cover to the summon waypoints.
+        """
+        if self.world is None:
+            self.guide_path = []
+            self._guide_from = None
+            return
+        if self.lap_tracker is not None:
+            if self.sim_t < self.next_guide_t and self.guide_path:
+                return
+            pts = self.lap_tracker.line_ahead(40)
+            self.guide_path = [{"x": float(x), "y": float(y)} for x, y in pts]
+            self._guide_from = (pose.x, pose.y)
+            self.next_guide_t = self.sim_t + 0.35
+            return
         remaining = self.summon_waypoints
-        if not remaining or self.world is None or self.lap_tracker is not None:
+        if not remaining:
             self.guide_path = []
             self._guide_from = None
             return

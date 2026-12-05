@@ -86,7 +86,8 @@ def test_carrot_stays_ahead_and_wraps_past_the_line() -> None:
 def test_scenario_carries_lap_block() -> None:
     sc = generate_track_scenario(11, "oval")
     assert len(sc["lap"]["centerline"]) > 20
-    assert sc["lap"]["carrot_m"] > 0
+    # far-ahead direction hint only — not a close summon point
+    assert 0 < sc["lap"]["carrot_m"] <= 40
 
 
 @pytest.mark.parametrize("kind", TRACK_KINDS)

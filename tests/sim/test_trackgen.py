@@ -56,5 +56,29 @@ def test_scenario_runs_and_reports_arrival_fields() -> None:
 def test_benchmark_manifest_loads() -> None:
     tracks = load_benchmark(REPO_ROOT / "benchmarks" / "tracks.yaml")
     assert len(tracks) == 8
-    assert {t["kind"] for t in tracks} == set(TRACK_KINDS)
+    assert {t["kind"] for t in tracks} == set(TRACK_KINDS) - {"random"}
     assert len({(t["kind"], t["seed"]) for t in tracks}) == len(tracks)
+
+
+def test_random_kind_is_unseen_and_deterministic() -> None:
+    from sim.trackgen import generate_track_doc
+
+    a = generate_track_doc(5, "random")
+    b = generate_track_doc(5, "random")
+    c = generate_track_doc(6, "random")
+    assert a == b  # same seed → same track (stable across processes)
+    assert a != c  # different seed → never-seen layout
+    assert 0 < a["lap"]["carrot_m"] <= 40  # far direction hint only, model drives
+    scene = parse_scene(a)
+    assert scene.obstacles and len(scene.lanes) > 20
+
+
+def test_worksites_manifest_and_scenario() -> None:
+    from sim.trackgen import generate_wild_scenario, load_benchmark
+
+    sites = load_benchmark(REPO_ROOT / "benchmarks" / "worksites.yaml")
+    assert len(sites) == 4 and all(s["type"] == "work" for s in sites)
+    sc = generate_wild_scenario(sites[0]["seed"], duration_sec=5.0)
+    assert sc["mission"]["type"] == "summon"
+    assert "lap" not in sc
+    assert sc["world"]["obstacles"]

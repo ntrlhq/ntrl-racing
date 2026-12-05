@@ -131,12 +131,20 @@ async def run_round(args: argparse.Namespace) -> dict:
     champ = get_champion()
 
     # 1. collect on-policy demos with the champion (DAgger: champion drives,
-    # racing expert labels recovery actions) or bootstrap with placeholder/racer
+    # racing expert labels recovery actions) or bootstrap with placeholder/racer.
+    # --random-tracks adds never-seen circuits (fresh seeds, kind=random) so
+    # training generalizes past the fixed benchmark set.
+    import random as _random
+
+    rrng = _random.Random(args.seed + rnd)
+    collect_tracks = [(t["seed"], t["kind"]) for t in tracks]
+    for _ in range(args.random_tracks):
+        collect_tracks.append((rrng.randrange(1, 2_147_483_646), "random"))
     data_path = f"logs/lab/round{rnd}_tracks.jsonl"
     col = await collect(
         args.config,
         out_path=data_path,
-        tracks=[(t["seed"], t["kind"]) for t in tracks],
+        tracks=collect_tracks,
         wilds=args.wilds,
         episodes_per_track=args.episodes,
         max_episode_sec=args.episode_sec,
@@ -264,6 +272,7 @@ def main() -> int:
     r.add_argument("--tracks", type=int, default=8, help="benchmark tracks to use (prefix of manifest)")
     r.add_argument("--episodes", type=int, default=1, help="episodes per track for data collection")
     r.add_argument("--wilds", type=int, default=0, help="extra wilds episodes per round")
+    r.add_argument("--random-tracks", type=int, default=0, help="extra collection episodes on never-seen random circuits")
     r.add_argument("--episode_sec", type=float, default=60.0)
     r.add_argument("--demo_hz", type=float, default=10.0)
     r.add_argument("--duration", type=float, default=120.0, help="per-track eval sim seconds")

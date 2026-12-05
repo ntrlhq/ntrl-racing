@@ -6,7 +6,7 @@ const wsUrl = params.get("ws") || `ws://${location.host}/ws`;
 // token from the query string, or injected into index.html by the bridge
 const token = params.get("token") || window.__NTRL_TOKEN__ || "";
 
-const KINDS = ["oval", "kidney", "figure8", "slalom"];
+const KINDS = ["oval", "kidney", "figure8", "slalom", "random"];
 const BENCH = [
   ["oval_a", "oval", 11], ["oval_b", "oval", 23],
   ["kidney_a", "kidney", 7], ["kidney_b", "kidney", 19],
@@ -94,6 +94,12 @@ document.getElementById("gen").onclick = () => {
   const seedRaw = document.getElementById("seed").value;
   const seed = seedRaw ? parseInt(seedRaw, 10) : null;
   send({ type: "generate_track", kind: currentKind(), seed });
+};
+
+// general UGV work site: procedural wilds + summon work goal (no laps)
+document.getElementById("worksite").onclick = () => {
+  const seedRaw = document.getElementById("seed").value;
+  send({ type: "generate_world", seed: seedRaw ? parseInt(seedRaw, 10) : null });
 };
 
 const kindsEl = document.getElementById("kinds");

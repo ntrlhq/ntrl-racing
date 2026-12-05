@@ -1,0 +1,8 @@
+# General-UGV work sites — seeded procedural wilds (off-road, obstacles, NPC
+# traffic) with a summon work goal. Scored by arrival, not laps.
+#   python scripts/eval_checkpoints.py --benchmark benchmarks/worksites.yaml --all
+worksites:
+  - { name: wild_101, seed: 101 }
+  - { name: wild_202, seed: 202 }
+  - { name: wild_303, seed: 303 }
+  - { name: wild_404, seed: 404 }

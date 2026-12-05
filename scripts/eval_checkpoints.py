@@ -28,7 +28,7 @@ if str(ROOT) not in sys.path:
 
 from canopy.runtime.config import load_yaml
 from canopy.runtime.loop import run_scenario
-from sim.trackgen import generate_track_scenario, load_benchmark
+from sim.trackgen import generate_track_scenario, generate_wild_scenario, load_benchmark
 
 DEFAULT_SCENARIO = ROOT / "sim" / "scenarios" / "race_loop.yaml"
 DEFAULT_BENCHMARK = ROOT / "benchmarks" / "tracks.yaml"
@@ -82,19 +82,25 @@ async def _eval_benchmark(benchmark_path: Path, jobs: list[tuple[str, dict]], du
         min_dists: list[float] = []
         per_track: list[str] = []
         for t in tracks:
-            scenario = generate_track_scenario(t["seed"], t["kind"], duration_sec=duration)
+            if t.get("type") == "work":
+                scenario = generate_wild_scenario(t["seed"], duration_sec=duration)
+            else:
+                scenario = generate_track_scenario(t["seed"], t["kind"], duration_sec=duration)
             if override:
                 scenario["instinct"] = {**scenario.get("instinct", {}), **override}
             r = await _run_scenario_dict(scenario)
-            finished = r["lap_t"] is not None and not r["collided"]
+            # tracks score by completed lap; work sites by arrival at the goal
+            done_t = r.get("lap_t") if t.get("type") != "work" else r.get("arrive_t")
+            finished = done_t is not None and not r["collided"]
             if finished:
-                laps.append(r["lap_t"])
+                laps.append(done_t)
             if r["collided"]:
                 collisions += 1
-            progress.append(float(r["progress"] or 0.0))
+            progress.append(float(r["progress"] or 0.0) if t.get("type") != "work" else (1.0 if finished else 0.0))
             min_dists.append(r["min_dist"])
             if finished:
-                per_track.append(f"{t['name']}=lap {r['lap_t']:.1f}s")
+                unit = "goal" if t.get("type") == "work" else "lap"
+                per_track.append(f"{t['name']}={unit} {done_t:.1f}s")
             else:
                 tag = "CRASH" if r["collided"] else "DNF"
                 per_track.append(f"{t['name']}={tag} {100 * progress[-1]:.0f}%")
