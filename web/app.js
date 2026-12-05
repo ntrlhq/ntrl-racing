@@ -345,5 +345,61 @@ function roundRect(x, y, w, h, r) {
   ctx.closePath();
 }
 
+/* ---------- ego camera ----------
+ * The harness has a real simulated forward lidar (server-side raycasts), and an
+ * optional ego camera fed as JPEGs over /ws. This UI renders a top-down crop
+ * around the car and streams it — so LearnedInstinct gets a real image input
+ * and pilot demos record camera frames. */
+const camCanvas = document.createElement("canvas");
+camCanvas.width = 160; camCanvas.height = 120;
+const camCtx = camCanvas.getContext("2d");
+let camOn = true;
+let lastCamSent = 0;
+
+function sendEgoFrame() {
+  if (!camOn || !state || !state.ego || !scene) return;
+  const now = performance.now();
+  if (now - lastCamSent < 200) return;  // 5 Hz
+  lastCamSent = now;
+  const ego = state.ego;
+  const pxPerM = 8;
+  camCtx.setTransform(1, 0, 0, 1, 0, 0);
+  camCtx.fillStyle = "#101a12";
+  camCtx.fillRect(0, 0, 160, 120);
+  camCtx.save();
+  camCtx.translate(80, 100);           // ego near bottom-center, looking up-track
+  camCtx.rotate(-(ego.theta ?? 0));
+  camCtx.scale(pxPerM, pxPerM);
+  camCtx.translate(-ego.x, -ego.y);
+  // reuse the world drawing by redrawing the visible window only
+  const { w, h } = sceneBounds();
+  camCtx.fillStyle = "#101a12";
+  camCtx.fillRect(0, 0, w, h);
+  if (lap && lap.centerline) {
+    camCtx.beginPath();
+    lap.centerline.forEach((p, i) => (i ? camCtx.lineTo(p[0], p[1]) : camCtx.moveTo(p[0], p[1])));
+    camCtx.closePath();
+    camCtx.strokeStyle = "#3a4150"; camCtx.lineWidth = (lap.half_width || 3) * 2; camCtx.lineJoin = "round"; camCtx.stroke();
+  }
+  for (const pr of scene.props || []) {
+    const p = pr.pose, k = pr.kind, s = pr.scale || 1;
+    if (k === "cone") { camCtx.fillStyle = "#ff7a1a"; camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.25 * s, 0, 7); camCtx.fill(); }
+    else if (k === "barrier") { camCtx.save(); camCtx.translate(p.x, p.y); camCtx.rotate(p.theta || 0); camCtx.fillStyle = "#d23c3c"; camCtx.fillRect(-0.8 * s, -0.2 * s, 1.6 * s, 0.4 * s); camCtx.restore(); }
+    else if (k === "tree") { camCtx.fillStyle = "#2c5c38"; camCtx.beginPath(); camCtx.arc(p.x, p.y, 0.7 * s, 0, 7); camCtx.fill(); }
+  }
+  camCtx.restore();
+  // ego
+  camCtx.save();
+  camCtx.translate(80, 100); camCtx.rotate(-(ego.theta ?? 0));
+  camCtx.fillStyle = "#ffd23f"; camCtx.fillRect(-4, -2.4, 8, 4.8);
+  camCtx.restore();
+  try {
+    const url = camCanvas.toDataURL("image/jpeg", 0.7);
+    send({ type: "ego_frame", jpeg_b64: url.split(",")[1] });
+  } catch { /* canvas tainted or busy — skip frame */ }
+}
+
+setInterval(sendEgoFrame, 100);
+
 connect();
 draw();

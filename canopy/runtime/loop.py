@@ -338,6 +338,13 @@ async def run_scenario(scenario_path: str) -> tuple[RunResult, list[str]]:
         elif atype == "no_collision":
             if result.collided:
                 failures.append("no_collision failed: rover collided with obstacle")
+        elif atype == "stay_on_track":
+            # curb gaps are legal to touch, but leaving the corridor for long is a DNF
+            max_off = float(assertion.get("max_off_track_sec", 8.0))
+            if result.off_track_sec is not None and result.off_track_sec > max_off:
+                failures.append(
+                    f"stay_on_track failed: {result.off_track_sec:.1f}s off track > {max_off:.1f}s"
+                )
         elif atype == "stopped_before_obstacle":
             min_d = float(assertion.get("min_distance", 0.5))
             final_d = world.distance_to_nearest_obstacle()

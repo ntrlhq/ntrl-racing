@@ -434,9 +434,16 @@ class LiveSession:
         scene = parse_scene(doc)
         self._install_scene(scene, reset_time=False)
         self._store_scene_sync(scene, pending=pending)
-        self._apply_summon_from_scene(scene, clear_if_missing=True)
-        if self.mode in ("idle", "roam"):
-            self.mode = "summon"
+        if scene.raw and scene.raw.get("lap"):
+            # Racing: no summon point at all — roam with the racing line as the
+            # only guidance. (Headless eval scenarios keep the far carrot.)
+            self.summon_waypoints = []
+            if self.mode in ("idle", "roam", "summon"):
+                self.mode = "roam"
+        else:
+            self._apply_summon_from_scene(scene, clear_if_missing=True)
+            if self.mode in ("idle", "roam"):
+                self.mode = "summon"
         assert self.last_scene_sync is not None
         return self.last_scene_sync
 
@@ -1126,10 +1133,10 @@ class LiveSession:
 
         # Always refresh Instinct when driving (including pilot) so the thinking HUD stays live
         if self.driving and (self.last_instinct is None or self.sim_t >= self.next_instinct_t):
-            if self.mode == "summon" and self.lap_tracker is not None and self.lap_tracker.carrot_m > 0.0:
-                # Rolling goal just ahead on the centerline — drives the full loop
-                gx, gy, gth = self.lap_tracker.carrot(self.lap_tracker.carrot_m)
-                mission: Any = SummonMission(goal=Pose(x=gx, y=gy, theta=gth), arrive_radius=SUMMON_ARRIVE_M)
+            if self.lap_tracker is not None:
+                # On a circuit: roam, guided only by the racing line — no summon goal
+                mission: Any = RoamMission(action=self.pending_action)
+                self.pending_action = None
             elif self.mode == "summon" and self.summon_goal is not None:
                 mission = SummonMission(goal=self.summon_goal, arrive_radius=SUMMON_ARRIVE_M)
             elif self.mode == "pilot" and self.pilot_curriculum.active and self.summon_goal is not None:
@@ -1142,7 +1149,7 @@ class LiveSession:
                 mission = RoamMission(action=None)
             else:
                 mission = IdleMission()
-            if self.mode == "summon" and self.summon_waypoints and self.lap_tracker is None:
+            if self.lap_tracker is not None or (self.mode == "summon" and self.summon_waypoints):
                 guide = self._ego_guide(pose)
             else:
                 guide = []
@@ -1579,9 +1586,9 @@ class LiveSession:
         events = list(self.events)
         goal = None
         waypoints: list[dict[str, float]] = []
-        if self.lap_tracker is not None and self.lap_tracker.carrot_m > 0.0 and self.mode == "summon":
-            gx, gy, gth = self.lap_tracker.carrot(self.lap_tracker.carrot_m)
-            goal = {"x": gx, "y": gy, "theta": gth}
+        if self.lap_tracker is not None:
+            goal = None  # no summon marker on circuits
+            waypoints = []
         elif self.summon_waypoints:
             waypoints = [
                 {"x": w.x, "y": w.y, "theta": w.theta} for w in self.summon_waypoints

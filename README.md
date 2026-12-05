@@ -102,12 +102,25 @@ completes only after the full loop is driven and the line is crossed again.
 Lap time runs from the first line crossing. Runs that don't finish are scored
 by progress (fraction of the loop covered), so "got halfway" beats "never moved".
 Reversing lowers progress. The scorer also records the furthest lateral
-deviation and time spent beyond the track half width (`off_track_sec`).
+deviation and time spent beyond the track half width (`off_track_sec`);
+scenario asserts include `stay_on_track` (DNF past 8 s off the corridor), so a
+model that leaves the track is penalized, not just slow.
 `benchmarks/tracks.yaml` seeds are public practice tracks; keep a separate
 held-out set for ranking entrants.
 
-The Instinct is given a rolling `Summon` goal 6 m ahead along the centerline
-(`lap.carrot_m`) as a route hint. `InstinctOutput` is unchanged.
+There is no summon point on tracks anymore: the session runs in `roam` mode
+guided only by the racing line (`session._ego_guide`). `InstinctOutput` is
+unchanged.
+
+## Sensors
+
+- **Lidar is real**: `canopy/sense/lidar.py` raycasts obstacles/heightmap each
+  tick into hard/soft ranges (ahead/left/right) on every `Observation`.
+- **Ego camera is optional**: any client may stream JPEGs as
+  `{type: "ego_frame", jpeg_b64}` over `/ws`; they land on
+  `Observation.image` for LearnedInstinct and in demo recordings. The web UI
+  (`web/app.js`) renders a 160x120 top-down crop around the car and streams it
+  at 5 Hz itself, so the learned model gets a real camera input out of the box.
 
 ## Checkpoint lab (agent training loop)
 

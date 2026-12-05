@@ -123,7 +123,8 @@ async def test_live_session_races_track_cleanly_without_stale_guide() -> None:
         await session.instinct.init({})
         session.generate_track(11, "oval", pending=False)
         session.instinct.set_lanes(session.scene.lanes)
-        assert session.mode == "summon"
+        # tracks are pure roam now — no summon point, guide is the racing line
+        assert session.mode == "roam"
         session.set_driving(True)
         state = None
         for _ in range(1500):  # 30s at 50 Hz

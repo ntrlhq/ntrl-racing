@@ -328,7 +328,11 @@ def generate_track_scenario(
         "mission": {"type": "summon", "goal": goal},
         "lap": doc["lap"],
         "duration_sec": duration_sec,
-        "assert": [{"type": "no_collision"}, {"type": "arrive_within", "max_sec": duration_sec}],
+        "assert": [
+            {"type": "no_collision"},
+            {"type": "arrive_within", "max_sec": duration_sec},
+            {"type": "stay_on_track", "max_off_track_sec": 8.0},
+        ],
     }
     if instinct:
         scenario["instinct"] = instinct
