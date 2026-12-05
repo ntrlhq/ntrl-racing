@@ -96,7 +96,8 @@ async def eval_model(model: str, benchmark_path: Path, tracks: int, duration: fl
         scenario = generate_track_scenario(t["seed"], t["kind"], duration_sec=duration)
         scenario["instinct"] = {"provider": "learned", "model": str(model)}
         r = await _run_scenario_dict(scenario)
-        finished = r["lap_t"] is not None and not r["collided"]
+        off_s = float(r["off_track_sec"] or 0.0)
+        finished = r["lap_t"] is not None and not r["collided"] and off_s <= 8.0
         if finished:
             laps.append(r["lap_t"])
         if r["collided"]:
@@ -107,7 +108,7 @@ async def eval_model(model: str, benchmark_path: Path, tracks: int, duration: fl
             "lap": r["lap_t"] if finished else None,
             "collided": r["collided"],
             "progress": round(float(r["progress"] or 0.0), 3),
-            "off_track_sec": round(float(r["off_track_sec"] or 0.0), 2),
+            "off_track_sec": round(off_s, 2),
         }
     return {
         "tracks": len(all_tracks),
@@ -157,11 +158,13 @@ async def run_round(args: argparse.Namespace) -> dict:
 
     # 2. fine-tune (DAgger aggregation: include prior rounds from this leaderboard)
     out_model = ROOT / "models" / f"racing_r{rnd}.onnx"
-    prior_paths = [
-        str(ROOT / f"logs/lab/round{e['round']}_tracks.jsonl")
-        for e in leaderboard
-        if (ROOT / f"logs/lab/round{e['round']}_tracks.jsonl").is_file()
-    ]
+    prior_paths = []
+    if not getattr(args, "fresh_data", False):
+        prior_paths = [
+            str(ROOT / f"logs/lab/round{e['round']}_tracks.jsonl")
+            for e in leaderboard
+            if (ROOT / f"logs/lab/round{e['round']}_tracks.jsonl").is_file()
+        ]
     data_globs = [
         *prior_paths,
         str(ROOT / data_path),
@@ -283,6 +286,7 @@ def main() -> int:
     r.add_argument("--teacher", default="champion", choices=["champion", "placeholder", "racer"], help="which brain generates the demos")
     r.add_argument("--finetune", action="store_true", default=True)
     r.add_argument("--no-finetune", dest="finetune", action="store_false")
+    r.add_argument("--fresh-data", action="store_true", default=False, help="train only on this round's freshly collected dataset")
     r.add_argument("--quiet", action="store_true")
     p = sub.add_parser("report", help="print the leaderboard")
     p.add_argument("--json", action="store_true")

@@ -279,13 +279,28 @@ def train(
             # Break BC inertia / causal confusion: prevent copying previous
             # (vx, omega) directly into speed & curvature instead of reading ranges + goal
             if st_aug.size(1) >= 2:
-                rand_odom = torch.rand(st_aug.size(0), device=device) < 0.8
+                rand_odom = torch.rand(st_aug.size(0), device=device) < 0.5
                 if rand_odom.any():
                     n_r = int(rand_odom.sum())
                     st_aug[rand_odom, 0] = torch.empty(n_r, device=device).uniform_(0.0, 1.8)
-                    st_aug[rand_odom, 1] = torch.empty(n_r, device=device).uniform_(-1.5, 1.5)
+                    st_aug[rand_odom, 1] = torch.empty(n_r, device=device).uniform_(-1.0, 1.0)
+            # Headless rows have all-zero images. Without camera noise augmentation,
+            # the CNN weights stay untrained random noise and corrupt outputs when a
+            # live UI streams real RGB ego frames. Randomizing 50% of zero-image rows
+            # teaches the CNN to ignore uncorrelated camera pixels while still
+            # learning real visual cues whenever camera-recorded demos are present.
+            zero_img = img_aug.abs().amax(dim=(1, 2, 3)) < 1e-6
+            synth_mask = zero_img & (torch.rand(img_aug.size(0), device=device) < 0.5)
+            if synth_mask.any():
+                if img_aug is img:
+                    img_aug = img.clone()
+                n_s = int(synth_mask.sum())
+                # Mix smooth colored backgrounds + structured noise matching top-down/3D cams
+                base_col = torch.rand((n_s, 3, 1, 1), device=device) * 0.7
+                noise = torch.rand((n_s, 3, IMG_H, IMG_W), device=device) * 0.4
+                img_aug[synth_mask] = (base_col + noise).clamp(0.0, 1.0)
             pred_p, pred_d = model(img_aug, st_aug)
-            loss = F.mse_loss(pred_p, yp_aug) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
+            loss = 5.0 * F.mse_loss(pred_p, yp_aug) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
             opt.zero_grad()
             loss.backward()
             opt.step()
@@ -298,7 +313,7 @@ def train(
             for img, st, yp, yd in val_loader:
                 img, st, yp, yd = img.to(device), st.to(device), yp.to(device), yd.to(device)
                 pred_p, pred_d = model(img, st)
-                loss = F.mse_loss(pred_p, yp) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
+                loss = 5.0 * F.mse_loss(pred_p, yp) + 0.35 * F.cross_entropy(pred_d, yd, weight=class_w)
                 va_loss += float(loss.item()) * img.size(0)
         va_loss /= max(len(val_idx), 1)
         sched.step()

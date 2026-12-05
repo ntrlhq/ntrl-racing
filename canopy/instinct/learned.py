@@ -124,16 +124,33 @@ def _norm_range(r: float | None) -> float:
     return max(0.0, min(RANGE_NORM_M, float(r))) / RANGE_NORM_M
 
 
+def _guide_target(guide: list[PathDot] | None) -> tuple[float, float] | None:
+    """Ego-frame lookahead target from the racing-line / corridor guide."""
+    if not guide:
+        return None
+    g = guide[-1]
+    fwd = max(-GOAL_CLIP_M, min(GOAL_CLIP_M, float(g.x)))
+    left = max(-GOAL_CLIP_M, min(GOAL_CLIP_M, float(g.y)))
+    return fwd, left
+
+
 def state_features(
     obs: Observation,
     pose: Pose | None = None,
     goal: Pose | None = None,
+    guide: list[PathDot] | None = None,
 ) -> list[float]:
-    """Normalized state vector: vx, omega, hard/soft ranges, ego-frame goal."""
+    """Normalized state vector: vx, omega, hard/soft ranges, ego-frame goal/guide."""
     vx = float(obs.odometry.vx) if obs.odometry is not None else 0.0
     omega = float(obs.odometry.omega) if obs.odometry is not None else 0.0
-    if pose is not None and goal is not None:
+    g_target = _guide_target(guide)
+    use_goal = pose is not None and goal is not None and (
+        g_target is None or math.hypot(goal.x - pose.x, goal.y - pose.y) <= 5.0
+    )
+    if use_goal:
         gfwd, gleft = ego_goal(pose, goal)
+    elif g_target is not None:
+        gfwd, gleft = g_target
     else:
         gfwd, gleft = GOAL_NORM_M, 0.0
     return [
@@ -317,7 +334,9 @@ class LearnedInstinct:
         """Swerve around a tree/rock. Never reverse."""
         obs = inn.observation
         ahead = obs.obstacle_range_ahead
-        if ahead is None or ahead >= HARD_NOTICE_M:
+        min_r = max(float(inn.embodiment_limits.min_turn_radius), 0.5)
+        notice = max(1.8, min(HARD_NOTICE_M, 1.3 * min_r)) if self._ready else HARD_NOTICE_M
+        if ahead is None or ahead >= notice:
             return None
 
         _fwd, prefer = ego_goal(inn.pose, mission_goal(inn.mission))
@@ -341,7 +360,9 @@ class LearnedInstinct:
         """Steer around bushes/cones. Never reverse for soft-only."""
         obs = inn.observation
         soft = obs.soft_range_ahead
-        if soft is None or soft >= SOFT_NOTICE_M:
+        min_r = max(float(inn.embodiment_limits.min_turn_radius), 0.5)
+        notice = max(1.0, min(SOFT_NOTICE_M, 1.0 * min_r)) if self._ready else SOFT_NOTICE_M
+        if soft is None or soft >= notice:
             return None
 
         def _score(soft_r: float | None, hard_r: float | None) -> float:
@@ -394,6 +415,7 @@ class LearnedInstinct:
             input.observation,
             pose=input.pose,
             goal=mission_goal(input.mission),
+            guide=input.guide,
         )
         # Checkpoints with a different state width get truncated / zero-padded
         feats = (feats + [0.0] * self._state_dim)[: self._state_dim]
@@ -432,7 +454,7 @@ class LearnedInstinct:
         if not any(abs(d.x) > 1e-3 or abs(d.y) > 1e-3 for d in path):
             return self._fallback_output(input)
         path = forwardize_path(path)
-        if input.guide and should_blend_guide(input.observation):
+        if self._state_dim < STATE_DIM and input.guide and should_blend_guide(input.observation):
             path = apply_soft_nav(path, input.guide)
 
         di = int(np.argmax(drive_logits)) if drive_logits.size else 1

@@ -21,10 +21,12 @@ from canopy.control.pure_pursuit import (
 )
 from canopy.embodiment.sim import SimEmbodiment
 from canopy.instinct.factory import create_instinct
-from canopy.instinct.learned import ego_goal, mission_goal
+from canopy.instinct.learned import _guide_target, ego_goal, mission_goal
+from canopy.instinct.summon_route import world_polyline_to_dots
 from canopy.log.demo import InstinctDemoLogger
 from canopy.runtime.config import load_yaml
 from canopy.safety.policy import SafetyPolicy
+from canopy.sense.lidar import scan_forward
 from canopy.train.auto_eval import buffer_sample_from_instinct
 from canopy.types import InstinctInput, InstinctOutput, PathDot, Pose, SummonMission
 from sim.lap import LapTracker
@@ -114,6 +116,7 @@ async def run_episode(
     max_episode_sec: float,
     demo_hz: float = 10.0,
     lap_tracker: LapTracker | None = None,
+    use_lidar: bool = False,
 ) -> dict[str, Any]:
     """One episode; returns outcome metrics. Buffers on-policy rows if logger given.
 
@@ -171,6 +174,22 @@ async def run_episode(
                 gx, gy, gth = lap_tracker.carrot(lap_tracker.carrot_m)
                 mission.goal = Pose(x=gx, y=gy, theta=gth)
         obs = embodiment.build_observation(sim_t)
+        if use_lidar:
+            lidar = scan_forward(pose, world.all_obstacles())
+            obs.obstacle_range_ahead = lidar.hard_ahead
+            obs.obstacle_range_left = lidar.hard_left
+            obs.obstacle_range_right = lidar.hard_right
+            if lidar.soft_ahead is not None:
+                obs.soft_range_ahead = lidar.soft_ahead
+            if lidar.soft_left is not None:
+                obs.soft_range_left = lidar.soft_left
+            if lidar.soft_right is not None:
+                obs.soft_range_right = lidar.soft_right
+        guide: list[PathDot] = []
+        if lap_tracker is not None:
+            pts = lap_tracker.line_ahead(40)
+            if len(pts) >= 2:
+                guide = world_polyline_to_dots(pose, pts)
         if last_instinct is None or sim_t >= next_instinct_t:
             last_input = InstinctInput(
                 observation=obs,
@@ -178,6 +197,7 @@ async def run_episode(
                 mission=mission,
                 embodiment_limits=limits,
                 previous_output=last_instinct,
+                guide=guide,
             )
             last_instinct = await instinct.infer(last_input)
             next_instinct_t = sim_t + instinct_period
@@ -199,12 +219,28 @@ async def run_episode(
                         mission=mission,
                         embodiment_limits=limits,
                         previous_output=None,
+                        guide=guide,
                     )
                 )
             else:
                 label_out = last_instinct
             if str(label_out.drive) != "stop":
                 vx, omega = world.velocity
+                # Store the exact ego lookahead target (guide[-1] on circuits, mission.goal
+                # on work sites) in world coordinates so row_to_tensors matches state_features
+                row_goal = mission.goal
+                gt = _guide_target(guide)
+                if gt is not None and (
+                    lap_tracker is not None
+                    or math.hypot(mission.goal.x - pose.x, mission.goal.y - pose.y) > 5.0
+                ):
+                    c = math.cos(pose.theta)
+                    s = math.sin(pose.theta)
+                    row_goal = Pose(
+                        x=pose.x + c * gt[0] - s * gt[1],
+                        y=pose.y + s * gt[0] + c * gt[1],
+                        theta=pose.theta,
+                    )
                 row = buffer_sample_from_instinct(
                     t=sim_t,
                     pose=pose,
@@ -217,7 +253,7 @@ async def run_episode(
                     image=None,
                     episode=0,
                     teacher="expert" if expert is not None else "instinct",
-                    summon_goal=mission.goal,
+                    summon_goal=row_goal,
                     ranges={
                         "ahead": obs.obstacle_range_ahead,
                         "left": obs.obstacle_range_left,
@@ -291,14 +327,20 @@ class RacingTeacher:
 
     async def infer(self, inn: InstinctInput) -> InstinctOutput:
         obs = inn.observation
-        gfwd, gleft = ego_goal(inn.pose, mission_goal(inn.mission))
+        goal = mission_goal(inn.mission)
+        gt = _guide_target(inn.guide)
+        use_goal = goal is not None and (
+            gt is None or math.hypot(goal.x - inn.pose.x, goal.y - inn.pose.y) <= 5.0
+        )
+        if use_goal:
+            gfwd, gleft = ego_goal(inn.pose, goal)
+        elif gt is not None:
+            gfwd, gleft = gt
+        else:
+            gfwd, gleft = 12.0, 0.0
+
         min_r = max(float(inn.embodiment_limits.min_turn_radius), 0.5)
         max_k = 1.0 / min_r
-        d2 = gfwd * gfwd + gleft * gleft
-        if gfwd > 0.3 and d2 > 1e-4:
-            k = 2.0 * gleft / d2
-        else:
-            k = max_k if gleft >= 0.0 else -max_k
 
         ha = obs.obstacle_range_ahead if obs.obstacle_range_ahead is not None else 10.0
         hl = obs.obstacle_range_left if obs.obstacle_range_left is not None else 10.0
@@ -307,35 +349,53 @@ class RacingTeacher:
         sl = obs.soft_range_left if obs.soft_range_left is not None else 10.0
         sr = obs.soft_range_right if obs.soft_range_right is not None else 10.0
 
-        # Gentle wall repulsion when close to edge barriers
-        if hl < 1.3 and hr > hl + 0.3:
-            k -= 0.25 * (1.3 - hl)
-        elif hr < 1.3 and hl > hr + 0.3:
-            k += 0.25 * (1.3 - hr)
+        d2 = gfwd * gfwd + gleft * gleft
+        if gfwd > 0.3 and d2 > 1e-4:
+            k = 2.0 * gleft / d2
+        else:
+            # Goal is behind ego — turn toward the clearer flank if the goal side is blocked
+            want_left = gleft >= 0.0
+            if want_left and hl < 2.2 and hr > hl + 0.6:
+                want_left = False
+            elif not want_left and hr < 2.2 and hl > hr + 0.6:
+                want_left = True
+            k = max_k if want_left else -max_k
 
-        # Forward obstacle avoidance
-        if ha < 3.5:
-            side = 1.0 if hl >= hr else -1.0
-            urg = (3.5 - ha) / 3.5
+        # Gentle wall repulsion when close to edge barriers
+        if hl < 1.4 and hr > hl + 0.3:
+            k -= 0.28 * (1.4 - hl)
+        elif hr < 1.4 and hl > hr + 0.3:
+            k += 0.28 * (1.4 - hr)
+
+        # Forward obstacle avoidance scaled to vehicle turn radius (tight on racing,
+        # early on wide-turning work-site UGV)
+        on_track = gt is not None
+        ha_thresh = 3.2 if on_track else max(4.5, 2.2 * min_r)
+        sa_thresh = 2.0 if on_track else max(3.2, 1.5 * min_r)
+        if ha < ha_thresh:
+            ls = min(hl, sl)
+            rs = min(hr, sr)
+            side = 1.0 if (hl > hr + 0.4 or (abs(hl - hr) <= 0.4 and ls >= rs)) else -1.0
+            urg = min(1.0, (ha_thresh - ha) / max(ha_thresh - 0.8, 1.0))
             k = (1.0 - urg) * k + urg * side * max_k
-        elif sa < 2.8:
+        elif sa < sa_thresh:
             ls = min(sl, hl)
             rs = min(sr, hr)
             side = 1.0 if ls >= rs else -1.0
-            urg = 0.7 * (2.8 - sa) / 2.8
-            k = (1.0 - urg) * k + urg * side * (0.8 * max_k)
+            urg = 0.75 * (sa_thresh - sa) / sa_thresh
+            k = (1.0 - urg) * k + urg * side * (0.85 * max_k)
 
         k = max(-max_k, min(max_k, k))
 
-        if ha < 1.5 or gfwd < 0.0:
+        if ha < (1.4 if on_track else 2.6) or sa < (0.8 if on_track else 1.6) or gfwd < 0.0:
             drive, sp = "crawl", SPACING_CRAWL_M
-        elif abs(k) > 0.45 or ha < 3.0 or sa < 2.2 or gfwd < 2.0:
-            drive, sp = "maintain", 0.22
-        elif abs(k) > 0.24 or ha < 4.5 or sa < 3.0:
+        elif abs(k) > 0.45 or ha < (2.4 if on_track else 4.2) or sa < (1.4 if on_track else 2.5) or gfwd < 1.4:
             drive, sp = "maintain", SPACING_MAINTAIN_M
+        elif abs(k) > 0.24 or ha < (3.4 if on_track else 5.2):
+            drive, sp = "maintain", 0.33
         else:
             t = max(0.0, min(1.0, (0.24 - abs(k)) / 0.14))
-            sp = SPACING_MAINTAIN_M + t * (SPACING_ACCEL_M - SPACING_MAINTAIN_M)
+            sp = 0.33 + t * (SPACING_ACCEL_M - 0.33)
             drive = "accelerate"
 
         dots: list[PathDot] = []
@@ -403,7 +463,7 @@ async def collect(
     logger = InstinctDemoLogger(str(out))
     results = []
     try:
-        for name, job in jobs:
+        for idx, (name, job) in enumerate(jobs):
             tracker = None
             if job[0] == "track":
                 doc = generate_track_doc(job[1], job[2])
@@ -413,11 +473,14 @@ async def collect(
                 tracker = LapTracker.from_dict(doc["lap"])
             else:
                 world, lanes, spawn, goal = _world_from_wild(job[1], config)
+            # Mix 50% scan_forward lidar (LiveSession) and 50% corridor range_bundle
+            # (headless eval) so trained checkpoints excel under both sensors
             r = await run_episode(
                 config, world, lanes, goal,
                 instinct=instinct, expert=expert, logger=logger,
                 max_episode_sec=max_episode_sec, demo_hz=demo_hz,
                 lap_tracker=tracker,
+                use_lidar=(idx % 2 == 1),
             )
             r["job"] = name
             results.append(r)

@@ -134,6 +134,14 @@ def test_state_features_and_row_to_tensors_encode_goal_and_soft_ranges() -> None
     _, state_t, _, _ = tensors
     assert list(state_t) == pytest.approx(feats, abs=1e-5)
 
+    # Roam mode on circuits: goal is None, guide supplies the ego-frame lookahead
+    from canopy.types import PathDot
+
+    guide = [PathDot(x=0.25 * (i + 1), y=0.1 * (i + 1), t=0.1 * (i + 1)) for i in range(10)]
+    g_feats = state_features(obs, pose=pose, goal=None, guide=guide)
+    assert g_feats[8] == pytest.approx(2.5 / GOAL_NORM_M)
+    assert g_feats[9] == pytest.approx(1.0 / GOAL_NORM_M)
+
 
 def test_collect_dagger_racer_expert_writes_soft_ranges(tmp_path: Path) -> None:
     out = tmp_path / "dagger.jsonl"

@@ -140,3 +140,37 @@ async def test_live_session_races_track_cleanly_without_stale_guide() -> None:
     finally:
         await session.close()
 
+
+@pytest.mark.asyncio
+async def test_live_session_learned_champion_races_random_circuit_with_ego_cam() -> None:
+    """Learned champion drives an unseen random circuit cleanly in roam+guide
+    mode even while RGB ego camera frames are streaming at 5 Hz."""
+    import numpy as np
+
+    session = LiveSession()
+    await session.start()
+    try:
+        session.generate_track(2002, "random", pending=False)
+        assert session.mode == "roam"
+        session.set_driving(True)
+        cam = np.full((120, 160, 3), [16, 26, 18], dtype=np.uint8)
+        cam[:, 55:105] = [58, 65, 80]
+        cam[97:103, 76:84] = [255, 210, 63]
+        max_off = 0.0
+        for i in range(1500):  # 30s at 50 Hz
+            if i % 10 == 0:
+                session.last_ego_image = cam
+                session.last_ego_frame_t = session.sim_t
+                session.has_ego_frame = True
+            await session.tick()
+            assert not session.world.collided
+            if session.lap_tracker is not None:
+                max_off = max(max_off, session.lap_tracker.off_track_sec)
+            if session.best_lap is not None:
+                break
+        assert session.best_lap is not None
+        assert session.best_lap < 25.0
+        assert max_off < 1.0
+    finally:
+        await session.close()
+

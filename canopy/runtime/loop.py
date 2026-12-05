@@ -214,12 +214,20 @@ async def run_loop(
             )
 
             if instinct_output is None or (sim_t >= next_instinct_t):
+                guide = []
+                if lap_tracker is not None:
+                    from canopy.instinct.summon_route import world_polyline_to_dots
+
+                    pts = lap_tracker.line_ahead(40)
+                    if len(pts) >= 2:
+                        guide = world_polyline_to_dots(pose, pts)
                 instinct_input = InstinctInput(
                     observation=observation,
                     pose=pose,
                     mission=mission,
                     embodiment_limits=limits,
                     previous_output=instinct_output,
+                    guide=guide,
                 )
                 instinct_output = await instinct.infer(instinct_input)
                 next_instinct_t = sim_t + instinct_period

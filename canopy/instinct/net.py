@@ -20,21 +20,27 @@ class InstinctNet(nn.Module):
             nn.ReLU(inplace=True),
             nn.AdaptiveAvgPool2d((4, 4)),
         )
-        self.state_mlp = nn.Sequential(
-            nn.Linear(STATE_DIM, 64),
+        self.cnn_proj = nn.Sequential(
+            nn.Linear(64 * 4 * 4, 64),
             nn.ReLU(inplace=True),
-            nn.Linear(64, 64),
+        )
+        self.state_mlp = nn.Sequential(
+            nn.Linear(STATE_DIM, 128),
+            nn.ReLU(inplace=True),
+            nn.Linear(128, 128),
+            nn.ReLU(inplace=True),
+            nn.Linear(128, 64),
             nn.ReLU(inplace=True),
         )
         self.head = nn.Sequential(
-            nn.Linear(64 * 4 * 4 + 64, 128),
+            nn.Linear(64 + 64, 128),
             nn.ReLU(inplace=True),
             nn.Linear(128, N_DOTS * DOT_DIM + len(DRIVE_LABELS)),
         )
 
     def forward(self, image: torch.Tensor, state: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         # image: B,3,H,W  state: B,STATE_DIM (vx, omega, ranges, goal); image may be zeros (headless training)
-        feat = self.cnn(image).flatten(1)
+        feat = self.cnn_proj(self.cnn(image).flatten(1))
         sfeat = self.state_mlp(state)
         x = torch.cat([feat, sfeat], dim=1)
         out = self.head(x)
