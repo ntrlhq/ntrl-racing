@@ -440,8 +440,12 @@ def create_app(
     app.router.add_get("/ws", _ws_handler)
     if WEB_DIR.is_dir():
 
-        async def _ui_index(request: web.Request) -> web.StreamResponse:
-            return web.FileResponse(WEB_DIR / "index.html")
+        async def _ui_index(request: web.Request) -> web.Response:
+            # Inject the per-launch WS token so opening /ui/ directly (no query
+            # string) still connects; /ws itself still rejects tokenless clients.
+            html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+            html = html.replace("__WS_TOKEN__", request.app["token"])
+            return web.Response(text=html, content_type="text/html")
 
         async def _ui_slash(request: web.Request) -> web.StreamResponse:
             qs = f"?{request.query_string}" if request.query_string else ""
@@ -449,6 +453,7 @@ def create_app(
 
         app.router.add_get(UI_PATH.rstrip("/"), _ui_slash)
         app.router.add_get(UI_PATH, _ui_index)
+        app.router.add_get(UI_PATH + "index.html", _ui_index)
         app.router.add_static(UI_PATH, WEB_DIR, show_index=False)
     app.on_startup.append(_on_startup)
     app.on_cleanup.append(_on_cleanup)

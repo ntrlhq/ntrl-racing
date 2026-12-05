@@ -64,11 +64,14 @@ async def test_generate_track_message_and_ui_served() -> None:
         r_noslash = await client.get("/ui?token=tok", allow_redirects=False)
         assert r_noslash.status == 302
         assert r_noslash.headers["Location"] == "/ui/?token=tok"
-        # static UI
+        # static UI — index served with the WS token injected (no query needed)
         r = await client.get("/ui/index.html")
         assert r.status == 200
         body = await r.text()
         assert "NTRL" in body and "app.js" in body
+        assert "tok" in body and "__WS_TOKEN__" not in body
+        r2 = await client.get("/ui/")
+        assert r2.status == 200 and "tok" in await r2.text()
         # ws generate_track round-trip
         ws = await client.ws_connect("/ws?token=tok")
         await ws.send_json({"type": "hello", "scene": "procedural"})

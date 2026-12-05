@@ -3,7 +3,8 @@
 
 const params = new URLSearchParams(location.search);
 const wsUrl = params.get("ws") || `ws://${location.host}/ws`;
-const token = params.get("token") || "";
+// token from the query string, or injected into index.html by the bridge
+const token = params.get("token") || window.__NTRL_TOKEN__ || "";
 
 const KINDS = ["oval", "kidney", "figure8", "slalom"];
 const BENCH = [
