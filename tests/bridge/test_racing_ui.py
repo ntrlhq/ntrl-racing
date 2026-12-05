@@ -55,6 +55,15 @@ async def test_state_carries_lap_and_completes_on_loop() -> None:
 async def test_generate_track_message_and_ui_served() -> None:
     app = create_app(token="tok")
     async with TestClient(TestServer(app)) as client:
+        # /ui/ serves index.html directly (200) so ?ws=...&token=... stays intact
+        r_root = await client.get("/ui/?ws=ws://127.0.0.1:8765/ws&token=tok", allow_redirects=False)
+        assert r_root.status == 200
+        root_body = await r_root.text()
+        assert "NTRL" in root_body and "app.js" in root_body
+        # /ui without trailing slash preserves query string on redirect
+        r_noslash = await client.get("/ui?token=tok", allow_redirects=False)
+        assert r_noslash.status == 302
+        assert r_noslash.headers["Location"] == "/ui/?token=tok"
         # static UI
         r = await client.get("/ui/index.html")
         assert r.status == 200
